@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="./styles.css?v=atlas-3">
   <link rel="stylesheet" href="./studio.css">
   <link rel="stylesheet" href="./interaction.css">
+  <link rel="stylesheet" href="./touch.css">
 </head>
 <body>
   <main class="map-shell" data-zh-aria-label="全球气旋地图" aria-label="Global cyclone map">
@@ -46,11 +47,16 @@
       <button id="pause" data-zh-aria-label="暂停模拟" aria-label="Pause simulation" data-zh-title="暂停或继续" title="Pause or resume"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
       <div class="clock-reading">
         <output id="sim-time"></output>
+        <div class="clock-info">
         <small><span id="sim-calendar"></span><span id="sim-day"></span><span id="actual-rate"></span></small>
+        <output id="scrub-label" for="day-time" hidden></output>
+        <button id="clear-stop" data-cn="取消定时暂停" aria-label="Cancel scheduled pause" hidden></button>
+        </div>
       </div>
       <div class="timeline">
-        <div class="ticks"><i></i></div>
-        <div class="hours"></div>
+        <div class="ticks"><i></i><span class="target" hidden></span></div>
+        <div class="hours" aria-hidden="true"></div>
+        <input id="day-time" type="range" min="0" max="1440" step="any" data-cn="拖动设置定时暂停" aria-label="Drag to schedule a pause">
       </div>
       <label class="rates"><select id="time-rate" aria-label="Simulation speed" data-cn="模拟速度"></select><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></label>
     </div>
@@ -65,21 +71,15 @@
       <button id="reset" data-zh-aria-label="恢复全球全览" aria-label="Reset world view" data-zh-title="全球全览（Home）" title="World view (Home)"><svg viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M9 12h6m-3-3v6"/></svg></button>
       </div>
       <div class="surface overlay-tools">
-      <button id="grid-toggle" data-zh-aria-label="显示或隐藏经纬网" aria-label="Toggle graticule" aria-pressed="false" data-zh-title="经纬网" title="Graticule"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9.5 4v16M14.5 4v16M4 9.5h16M4 14.5h16"/></svg></button>
-      <button id="environment-toggle" data-zh-aria-label="环境数值" aria-label="Environment readings" aria-pressed="false" data-zh-title="环境数值" title="Environment readings"><svg viewBox="0 0 24 24"><path d="M12 3v10m-3-7V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0V9"/><circle cx="12" cy="17" r="1.5"/></svg></button>
-      <button id="wind-rings" data-zh-aria-label="环流范围及七级十级十二级模拟风圈" aria-label="Circulation extent and force 7, 10 and 12 wind radii" aria-pressed="true" data-zh-title="蓝色虚线：环流范围；实线：七级 / 十级 / 十二级风圈" title="Dashed blue: circulation extent. Solid: force 7, 10 and 12 wind radii."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="3"/></svg></button>
+      <button id="environment-edit-toggle" data-zh-aria-label="环境设置" aria-label="Environment" title="Environment" data-zh-title="环境设置" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg><span data-zh-text="环境设置">Environment</span></button>
       <button id="ranking-toggle" data-zh-aria-label="气旋排行榜" aria-label="Cyclone leaderboard" aria-expanded="false" data-zh-title="排行榜" title="Leaderboard"><svg viewBox="0 0 24 24"><path d="M8 20V10h8v10M3 20v-6h5m8-8h5v14M3 20h18M10 5l2-2 2 2"/></svg></button>
-      <button id="info-toggle" aria-label="Show map information" data-zh-aria-label="显示地图信息" title="Map information (H)" data-zh-title="显示 / 隐藏地图信息 (H)" aria-pressed="true" aria-keyshortcuts="H">
+      <button id="info-toggle" aria-label="Map information and wind radii" data-zh-aria-label="地图信息及风圈" title="Map information and wind radii (H)" data-zh-title="显示 / 隐藏地图信息和风圈 (H)" aria-pressed="true" aria-keyshortcuts="H">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12Z"/><circle cx="12" cy="12" r="3.2"/><path class="silent" d="M3 3l18 18"/></svg>
       </button>
       </div>
     </aside>
 
-    <nav class="environment-launcher" data-zh-aria-label="独立环境控制" aria-label="Environment controls">
-      <button id="environment-edit-toggle" data-zh-aria-label="环境设置" aria-label="Environment" title="Environment" data-zh-title="环境设置" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg><span data-zh-text="环境设置">Environment</span></button>
-      <button id="landfall-sound" aria-label="Landfall sound" data-zh-aria-label="登陆音效" title="Landfall sound" data-zh-title="登陆音效" aria-pressed="true">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path class="audible" d="M16 8.5q3 3.5 0 7M19 5.5q5.5 6.5 0 13"/><path class="silent" d="m16 10 5 5m0-5-5 5"/></svg>
-      </button>
+    <nav class="environment-launcher" data-zh-aria-label="语言" aria-label="Language">
       <button type="button" id="language-toggle" lang="zh-CN" aria-label="切换到中文">中文</button>
     </nav>
 
@@ -92,17 +92,22 @@
       </div>
     </dialog>
 
-    <section id="environment-panel" class="environment-panel" data-zh-aria-label="环境与选中风暴" aria-label="Environment and selected storm" hidden>
+    <section id="environment-panel" class="environment-panel" data-zh-aria-label="气旋信息" aria-label="Storm information" hidden>
       <div class="inspector-content">
-      <div class="panel-title"><strong id="system-title"><span data-zh-text="环境">Environment</span></strong><button id="close-panel" data-zh-aria-label="收起环境" aria-label="Close inspector">×</button></div>
+      <div class="panel-title">
+        <button id="expand-storm" aria-controls="storm-details" aria-expanded="false">
+          <strong id="system-title"></strong><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="storm-mods" hidden></div>
+        <button id="close-panel" aria-label="Close inspector" data-cn="关闭气旋信息"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
       <div id="system-metrics" hidden>
         <div><small data-cn="风速">Wind</small><b></b><span>kt</span></div>
         <div><small data-cn="气压">Pressure</small><b></b><span>hPa</span></div>
         <div><small data-cn="移速">Motion</small><b></b><span>km/h</span></div>
       </div>
+      <div id="storm-details" hidden>
       <p id="system-summary" hidden></p>
-      <div id="storm-mods" hidden></div>
-      <dl id="environment-values"></dl>
       <details id="wind-group" hidden>
         <summary><span data-cn="环流与风圈">Wind radii</span><span id="circulation-value"></span></summary>
         <table id="wind-quadrants">
@@ -113,6 +118,7 @@
       </details>
       <details id="atmosphere-group">
         <summary data-cn="环境与诊断">Environment &amp; diagnostics</summary>
+        <dl id="environment-values"></dl>
         <dl id="environment-detail"></dl>
         <dl id="diagnostics" hidden></dl>
         <small id="seed-info"></small>
@@ -121,6 +127,7 @@
       <button id="release-storm" hidden><span data-zh-text="结束方向干预 ">Stop steering </span><span>Esc</span></button>
       <div class="environment-options"><button id="weather-layer" aria-haspopup="menu" aria-expanded="false"><span data-zh-text="图层：云水 ▾">Layer: Cloud water ▾</span></button></div>
       <p id="cloud-product-legend" hidden></p>
+      </div>
       </div>
     </section>
     <div id="steering" class="surface" hidden><output id="selected-status" hidden></output><button id="stop" data-cn="结束干预">Release</button></div>
@@ -152,7 +159,13 @@
   </main>
   <dialog id="home" aria-labelledby="game-title">
     <div class="home-world"></div>
-    <button id="home-language" type="button">中文</button>
+    <div class="home-toolbar">
+      <button id="buy-coffee" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h14v5a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 10h1.5a3 3 0 0 1 0 6H17M7 6c-2-2 2-2 0-4m5 4c-2-2 2-2 0-4"/></svg>
+        <span data-en="Buy me a coffee" data-zh="请我喝杯咖啡"></span>
+      </button>
+      <button id="home-language" type="button">中文</button>
+    </div>
     <div class="home-main">
       <h1 id="game-title">Circling</h1>
       <p data-en="Tropical Cyclone Simulator" data-zh="热带气旋模拟器"></p>
@@ -169,10 +182,12 @@
   </dialog>
   <input type="file" id="mod-file" accept=".tmod" hidden>
   <dialog id="studio" aria-labelledby="studio-title">
-    <header><h2 id="studio-title"></h2><button id="studio-close" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+    <header><h2 id="studio-title"></h2><button id="studio-share" class="share-button" hidden aria-label="Share" data-cn="分享" popovertarget="studio-actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5 12 2.5l4 4M12 3v12M7 10H5.5A1.5 1.5 0 0 0 4 11.5v8A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H17"/></svg></button><button id="studio-close" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+    <div id="studio-actions" class="share-menu surface" popover></div>
     <div class="studio-body"></div>
     <output class="studio-notice" role="status"></output>
   </dialog>
+  <script type="module" src="./corners.js"></script>
   <script type="module" src="./app.js?v=atlas"></script>
 </body>
 </html>

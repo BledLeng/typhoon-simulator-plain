@@ -23,7 +23,7 @@ function pack(f){
   return out;
 }
 export function packFields(field,details,archive,lastCandidates){
-  archive?.finish();
+  archive?.finish();archive?.trim();
   return {global:pack(field),patches:details?[...details.patches.values()].map(pack):[],
     history:archive?.entries,lastCandidates};
 }

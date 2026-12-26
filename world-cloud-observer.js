@@ -118,29 +118,37 @@ uniform int deviations;
 void main(){
  vec2 d=vec2(fract(uv.x-host.x+.5)-.5,uv.y-host.y)*metric/cosh(worldTop+host.y*worldSpan);
  d.y=-d.y;float r=length(d),R=host.z,rm=host.w;
- if(r>=R||r<.01)discard;
- vec2 unit=d/r,dn=vec2(-unit.y,unit.x)*state.y;
+ if(r>=R)discard;
+ vec2 unit=d/max(.01,r),dn=vec2(-unit.y,unit.x)*state.y;
  float taper=1.-smoothstep(.55*R,R,r);
- float v=state.x*min(r/rm,pow(rm/max(r,rm),.64))*taper;
- // The coarse wind already contains the broad circulation. Restore only
- // unresolved shear inside roughly two parent cells, and low-level inflow.
- float gain=1.-smoothstep(.6*rm,max(2.*rm,120.),r);
- vec2 vel=v*gain*(dn-.15*unit);
  float fineWater=0.,lowWater=0.;
  vec2 location=vec2(fract(uv.x),uv.y);
  vec4 ambient=texture(field,location),motion=texture(wind,location);
  float q=r/rm,band=0.;
+ // Opposite samples cancel uniform steering. Restore only the missing
+ // tangential velocity, never a second inflow on top of resolved convergence.
+ float secondary=0.;
+ if(walls.w>0. && walls.z>0.){float b=(q-walls.z)/(.32*walls.z);secondary=walls.w*exp(-b*b);}
+ float primary=min(q,pow(max(1.,q),-.65))*(.65+.35*innerWall);
+ float v=state.x*max(primary,.9*secondary)*taper;
+ vec2 pair=.5*(motion.xy-texture(wind,2.*host.xy-uv).xy);
+ float deficit=clamp(v-dot(pair,dn),0.,v);
+ vec2 vel=dn*deficit*(1.-smoothstep(.6*rm,max(2.*rm,120.),r));
  if(walls.x>.01 && q>.38 && q<2.7){
    float a=walls.y-state.y*4.4*log(q);
    band=walls.x*smoothstep(.38,.72,q)*(1.-smoothstep(1.75,2.7,q))*dot(unit,vec2(cos(a),sin(a)));
  }
  float z=(q-1.)/1.35;
  float profile=exp(-z*z)*innerWall*(1.+.88*band)+.55*max(0.,band);
- if(walls.w>0. && walls.z>0.){float b=(q-walls.z)/(.32*walls.z);profile+=walls.w*exp(-b*b);}
  // Spin is not condensation. Confine unresolved ascent to cloudy,
  // convecting sectors rather than prescribing an axisymmetric white core.
  float support=smoothstep(.015,.32,ambient.r)*(.34+.66*ambient.g/(ambient.g+.045));
- float ascent=.0032*v*state.z*profile*support
+ // A filled core has low-level convergence inside the wind maximum.
+ // The annular correction only replaces it as ventilation opens an eye.
+ float opened=smoothstep(.03,.56,state.w);
+ float plume=ambient.g/(ambient.g+.16);
+ float filled=state.x*(.36*exp(-.42*q*q)+.40*exp(-3.2*q*q))*sqrt(plume)*innerWall;
+ float ascent=.0032*(mix(filled,v*profile,opened)+v*secondary)*state.z*support
      *smoothstep(.55,1.,motion.z)*smoothstep(17.,29.,ambient.a);
  if(footprint.z>0.){
    vec2 q=vec2(fract(uv.x-footprint.x+.5)-.5,uv.y-footprint.y)/footprint.zw+.5;
@@ -157,10 +165,13 @@ void main(){
                  texture(columns,q+vec2(dd.x,-dd.y)*.71).r+texture(columns,q-vec2(dd.x,-dd.y)*.71).r)*.125;
      // Do not high-pass sharpen every inner rainband into a white wire.
      float cellular=ambient.g/(ambient.g+.045);
-     fineWater=(column.x-mean)*(.52+.32*cellular)*(1.-smoothstep(.60,1.,edge))*taper;
+     // A deviation in lower-level liquid cannot excavate the ice canopy.
+     // Scale to the parent liquid budget; retain full detail in a vented eye.
+     float localShare=min(1.,max(0.,ambient.r-motion.w)/max(.02,mean));
+     fineWater=(column.x-mean)*(.52+.32*cellular)*mix(localShare,1.,opened)*(1.-smoothstep(.60,1.,edge))*taper;
      // Excess condensate supplies a positive detrainment rate. A dry nest
      // cannot replace an overlying deck, even if its entire interior is dry.
-     ascent+=max(0.,column.x-ambient.r)*.32*(1.-smoothstep(.65,1.,edge))*taper;
+     ascent+=max(0.,column.x-ambient.r)*mix(.075*plume,.32,opened)*(1.-smoothstep(.65,1.,edge))*taper;
    }
  }
  float drying=state.w*(1.-.7*max(0.,band))*1.15*exp(-pow(r/max(5.,rm*.80),2.));

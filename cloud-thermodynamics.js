@@ -20,9 +20,9 @@ export function cloudTopTemperature(water,activity,legacyTropopause,temperature,
     middle+(coldPoint-middle)*(height-5)/(tropopause-5);
   // Only the strongest opaque towers can become markedly colder than the
   // local cold point. Finite condensate still limits the observed IR signal.
-  const overshoot=smooth(.84,.98,a)*smooth(1.2,2.8,w)
+  const overshoot=smooth(.90,.995,a)*smooth(1.6,3.4,w)
     *smooth(tropopause-1.35,tropopause,height)*(1-.65*latitude);
-  return Math.min(surface,top-15*overshoot);
+  return Math.min(surface,top-12*overshoot);
 }
 
 // Kept beside the CPU expression; parity is checked against GPU readback.
@@ -35,7 +35,7 @@ float cloudTopTemperature(float w,float a,float legacyTrop,float temperature,flo
  float h=min(trop,1.2+3.*w/(w+.6)+a*(trop-3.)+1.85*deepPlume);
  float lower=clamp(temperature,-60.,40.),middle=lower-30.;
  float top=h<=5.?lower-6.*h:mix(middle,coldPoint,(h-5.)/(trop-5.));
- float overshoot=smoothstep(.84,.98,a)*smoothstep(1.2,2.8,w)
+ float overshoot=smoothstep(.90,.995,a)*smoothstep(1.6,3.4,w)
    *smoothstep(trop-1.35,trop,h)*(1.-.65*latitude);
- return min(surface,top-15.*overshoot);
+ return min(surface,top-12.*overshoot);
 }`;

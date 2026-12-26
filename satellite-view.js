@@ -4,6 +4,28 @@ import {project} from './map-math.js';
 import {studioLightGLSL} from './cloud-shadow.js?v=cloud-material-49';
 
 const north=project(0,85).y;
+// Transferred ImageBitmaps can ignore UNPACK_PREMULTIPLY_ALPHA_WEBGL.
+// Measure a known translucent texel once, not a frame of the simulation.
+function straightBitmapUpload(g){
+  if(typeof OffscreenCanvas==='undefined')return false;
+  const c=new OffscreenCanvas(1,1),ctx=c.getContext('2d');
+  if(!ctx||!c.transferToImageBitmap)return false;
+  ctx.fillStyle='rgba(255,255,255,.25)';ctx.fillRect(0,0,1,1);
+  const bitmap=c.transferToImageBitmap(),tex=g.createTexture(),fb=g.createFramebuffer();
+  try{
+    g.bindTexture(g.TEXTURE_2D,tex);
+    g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+    g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,bitmap);
+    g.bindFramebuffer(g.FRAMEBUFFER,fb);
+    g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,tex,0);
+    const pixel=new Uint8Array(4);
+    g.readPixels(0,0,1,1,g.RGBA,g.UNSIGNED_BYTE,pixel);
+    return pixel[0]>pixel[3]+1;
+  }finally{
+    g.bindFramebuffer(g.FRAMEBUFFER,null);g.deleteFramebuffer(fb);
+    g.deleteTexture(tex);bitmap.close();
+  }
+}
 const vertex=`#version 300 es
 out vec2 screen;
 void main(){
@@ -17,6 +39,7 @@ in vec2 screen;
 layout(location=0) out vec4 result;
 layout(location=1) out vec4 columnData;
 uniform sampler2D sky0,sky1,aux0,aux1,grain;
+uniform vec2 straightAlpha;
 uniform vec4 plane,core[6],grid[6],state[6];
 uniform vec2 drift[6];
 uniform vec3 sun;
@@ -35,7 +58,9 @@ vec4 readSky(sampler2D sky,vec2 p,int i){
   vec3 tint=vec3(-.012,0.,.012)*ga.y;
   return vec4(clamp(ga.xxx+tint,vec3(0.),ga.yyy),ga.y);
 #else
-  return texture(sky,uv(p));
+  vec4 cloud=texture(sky,uv(p));
+  cloud.rgb*=mix(1.,cloud.a,straightAlpha[i]);
+  return vec4(min(cloud.rgb,vec3(cloud.a)),cloud.a);
 #endif
 }
 vec4 readAir(sampler2D columns,vec2 p,int i){
@@ -276,6 +301,7 @@ export class SatelliteView{
       return program;
     };
     this.local=local;
+    this.straightBitmap=!local&&straightBitmapUpload(g);
     this.program=build(local?fragment.replace('#version 300 es','#version 300 es\n#define LOCAL_FOOTPRINT'):fragment);
     this.lighting=build(illumination);
     const l=this.lightUniforms={};
@@ -295,6 +321,7 @@ export class SatelliteView{
     const program=this.program;
     g.useProgram(program);
     const u=this.uniforms={};
+    u.straightAlpha=g.getUniformLocation(program,'straightAlpha');
     for(const name of ['phase','scale','time','dt','top','sun','diurnal','plane','grid','state','core','drift']){
       u[name]=g.getUniformLocation(program,name);
     }
@@ -381,6 +408,7 @@ export class SatelliteView{
       this.sw=sw;this.sh=sh;
     }
     g.useProgram(this.program);g.viewport(0,0,sw,sh);
+    if(this.straightBitmap)g.uniform2f(u.straightAlpha,+(previous instanceof ImageBitmap),+(current instanceof ImageBitmap));
     if(this.local){
       g.uniform4fv(u.origin,[...prior.origin,...channels.origin]);
       g.uniform4fv(u.sampleCell,[...prior.sample,...channels.sample]);

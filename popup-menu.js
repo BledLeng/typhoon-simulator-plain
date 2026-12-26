@@ -71,9 +71,12 @@ export class PopupMenu {
     this.trigger = trigger;
     el.hidden = false;
     const width=el.offsetWidth,height=el.offsetHeight;
-    const bound = (v, extent, size) => Math.max(gap, Math.min(v, extent - size - gap));
-    el.style.left = bound(x, innerWidth, width) + 'px';
-    el.style.top = bound(y + height + gap > innerHeight ? above - height - gap : y + gap, innerHeight, height) + 'px';
+    const style=getComputedStyle(document.documentElement);
+    const inset=side=>Math.max(gap,parseFloat(style.getPropertyValue('--inset-'+side))||0);
+    const bottom=innerHeight-inset('bottom');
+    el.style.left = Math.max(inset('left'),Math.min(x,innerWidth-width-inset('right'))) + 'px';
+    const desired=y+height+gap>bottom ? above-height-gap : y+gap;
+    el.style.top = Math.max(inset('top'),Math.min(desired,bottom-height)) + 'px';
     const rect=trigger?.getBoundingClientRect();
     const target=trigger?.id==='map'||!rect?x:rect.left+rect.width/2;
     el.style.transformOrigin=Math.max(12,Math.min(width-12,target-el.offsetLeft))+'px '+

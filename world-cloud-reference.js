@@ -55,27 +55,40 @@ export class CpuWorldObserver{
      const row=clip(Math.round(cy),0,h-1),kx=v.kmx[row],ky=v.kmy[row],rx=Math.min(w/2,R/kx);
      const c=s.eyewallCycle, inner=c?.inner??1, outer=c?.strength||0, radius=c?.radius||0;
      const spin=Math.sign(s.lat)||1, angle=s.rotation||0, amplitude=s.eyeBand||0;
+     const opened=smooth(.03,.56,s.eye||0);
      for(let y=Math.max(0,Math.floor(cy-R/ky));y<=Math.min(h-1,Math.ceil(cy+R/ky));y++)for(let x=Math.ceil(cx-rx);x<=Math.floor(cx+rx);x++){
        const i=y*w+((x%w+w)%w),dx=(x-cx)*kx,dy=(cy-y)*ky,r=Math.hypot(dx,dy);
-       if(r>=R||r<.01)continue;
-       const tx=dx/r,ty=dy/r,Vel=s.wind*3.6*Math.min(r/rm,(rm/Math.max(r,rm))**.64)*(1-smooth(.55*R,R,r));
-       const gain=Vel*(1-smooth(.6*rm,Math.max(2*rm,120),r));
-       u[i]+=gain*(-ty*spin-.15*tx);north[i]+=gain*(tx*spin-.15*ty);
+       if(r>=R)continue;
+       const tx=dx/Math.max(.01,r),ty=dy/Math.max(.01,r);
        const px=(x+.5)/this.factor-.5,py=(y+.5)/this.factor-.5;
        const rh=f.sample(f.vapor,px,py)/(3.8*Math.exp(.059*f.sample(f.temperature,px,py)));
        const band=amplitude>.01?bandAnomaly(r/rm,tx,ty,angle,spin,amplitude):0;
        const primary=Math.exp(-(((r-rm)/(1.35*rm))**2));
        const secondary=outer>0 && radius>0 ? outer*Math.exp(-(((r-radius)/(.32*radius))**2)) : 0;
-       const ascent=primary*inner*(1+.88*band)+.55*Math.max(0,band)+secondary;
+       const peak=Math.min(r/rm,(rm/Math.max(r,rm))**.65)*(.65+.35*inner);
+       const Vel=s.wind*3.6*Math.max(peak,.9*secondary)*(1-smooth(.55*R,R,r));
+       const correction=1-smooth(.6*rm,Math.max(2*rm,120),r);
+       if(correction>0){
+         const ax=2*p.x-px,ay=2*p.y-py;
+         const du=f.sample(this.windX,px,py)-f.sample(this.windX,ax,ay);
+         const dv=f.sample(this.windY,px,py)-f.sample(this.windY,ax,ay);
+         const gain=clip(Vel-.5*spin*(tx*dv-ty*du),0,Vel)*correction;
+         u[i]-=gain*ty*spin;north[i]+=gain*tx*spin;
+       }
+       const ascent=primary*inner*(1+.88*band)+.55*Math.max(0,band);
        const water=f.sample(this.column,px,py), active=f.sample(f.convection,px,py);
        const support=smooth(.015,.32,water)*(.34+.66*active/(active+.045));
-       rise[i]+=.0032*Vel*(s.organization||0)*ascent*support*smooth(.55,1,rh)*smooth(17,29,f.sample(f.envFields.sst,px,py));
+       const plume=active/(active+.16);
+       const q2=(r/rm)**2;
+       const filled=s.wind*3.6*(.36*Math.exp(-.42*q2)+.40*Math.exp(-3.2*q2))*Math.sqrt(plume)*inner;
+       const lift=filled*(1-opened)+Vel*(ascent*opened+secondary);
+       rise[i]+=.0032*lift*(s.organization||0)*support*smooth(.55,1,rh)*smooth(17,29,f.sample(this.surface,px,py));
        if(nest){
          const n=nest.point(this.lons[((x%w+w)%w)],v.lat[y]);
          const edge=Math.max(Math.abs((n.x+.5)/nest.width-.5),Math.abs((n.y+.5)/nest.height-.5))*2;
          if(edge<1){
            const overlap=1-smooth(.65,1,edge);
-           rise[i]+=.32*Math.max(0,nest.sample(nest.water,n.x,n.y)-water)*overlap*(1-smooth(.55*R,R,r));
+           rise[i]+=(.075*plume*(1-opened)+.32*opened)*Math.max(0,nest.sample(nest.water,n.x,n.y)-water)*overlap*(1-smooth(.55*R,R,r));
            if(nest.eyeWater)v.eyeWater[i]+=Math.max(0,nest.sample(nest.eyeWater,n.x,n.y))*overlap;
          }
        }
@@ -90,12 +103,12 @@ export class CpuWorldObserver{
    const v=this.view,w=v.width,h=v.height,pw=f.width,e=f.envFields;
    const ice=f.upperCloud?.ice;
    for(let i=0;i<f.n;i++) this.column[i]=f.water[i]+(ice?ice[i]:0);
-   this.sources(f,systems,meshes);
    const [du,dv,lift,sink]=this.forcing,wx=this.windX,wy=this.windY,surface=this.surface;
    for(let i=0;i<f.n;i++){
      wx[i]=f.u[i]+e.upperU[i];wy[i]=f.v[i]+e.upperV[i];surface[i]=f.land[i]?f.soilHeat[i]:e.sst[i]-f.seaCooling[i];
      this.humidity[i]=f.vapor[i]/(3.8*Math.exp(.059*f.temperature[i]));
    }
+   this.sources(f,systems,meshes);
    const water=this.previous,activity=this.previousActivity,old=v.water,prior=v.convection;
    const convResponse=-Math.expm1(-dt/1.5);
    const age=time%2, parcel=smooth(0,2,age);

@@ -10,8 +10,25 @@
 #home::backdrop {background:#050c16}
 #home[open] {display:flex;align-items:center}
 .home-world {position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#030c19a6,transparent 66%),url(orbit.webp) center/cover no-repeat}
-#home-language,#manage-saves {border:1px solid #fff2;background:#ffffff15;backdrop-filter:blur(16px)}
-#home-language {position:absolute;top:var(--top);right:var(--right);min-height:44px;padding-inline:20px}
+.home-toolbar {position:absolute;top:var(--top);right:var(--right);display:flex;gap:9px;z-index:1}
+.home-toolbar button,#manage-saves {
+  border:1px solid #ffffff38;color:white;min-height:44px;background:var(--cover-panel);
+  -webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost)
+}
+.home-toolbar button {padding-inline:17px;font-weight:600}
+#buy-coffee {display:inline-flex;gap:8px;align-items:center}
+#buy-coffee svg {color:#ffdaa4;width:19px;height:19px}
+#studio.coffee {width:min(396px,calc(100vw - var(--left) - var(--right)))}
+#studio.coffee .studio-body {padding:16px 24px 36px;text-align:center}
+.coffee-mark {display:block;margin:0 auto 18px;width:66px;height:66px;stroke-width:1.4;stroke:#714120}
+.coffee h3 {font-size:20px;margin:0 0 8px;letter-spacing:-.02em}
+.coffee p {margin:0 auto;color:var(--muted);font-size:15px;max-width:32ch;line-height:1.6;text-wrap:balance}
+#studio.coffee .coffee-options {display:flex;gap:6px;flex-wrap:wrap;margin-top:16px}
+#studio.coffee .coffee-options button {border-radius:16px;flex:1 0 auto;padding:0 12px;background:var(--well);color:var(--label)}
+#studio.coffee .coffee-options button[aria-pressed=true],.coffee-out {background:var(--action);color:white}
+.coffee-out {display:grid;place-items:center;min-height:46px;border-radius:18px;margin-top:16px;text-decoration:none;font-weight:600}
+.coffee-detail img {display:block;margin:16px auto 0;width:min(200px,100%);padding:8px;background:white}
+.coffee-detail small {margin-top:12px;text-wrap:balance}
 .home-main { margin:auto 0 auto 10%;padding:68px 0 40px }
 .home-main h1 {font:700 clamp(74px,8.4vw,148px)/1.08 -apple-system,"Helvetica Neue",sans-serif;letter-spacing:-.064em;margin:0 0 .15em -.04em}
 .home-main p {font-size:clamp(19px,1.9vw,31px);color:#d4e3f7;margin:0;letter-spacing:-.02em}
@@ -25,7 +42,7 @@
 #play-game {background:#0774ed;color:white}
 #manage-mods {min-height:44px;margin-left:-9px;color:#e0ebfb;font-size:15px}
 #manage-mods svg {width:14px;height:14px}
-#home button:hover {filter:brightness(1.18)}
+#home button:hover {filter:brightness(.95)}
 #home button:focus-visible {outline-color:white}
 .home-notice {display:block;color:#cce5ff;font-size:15px;height:22px}
 @media(max-aspect-ratio:5/4) and (min-height:520px){
@@ -42,9 +59,9 @@
   .home-main h1 {font-size:59px}
   .home-actions{margin-top:21px}
 }
-#studio {width:min(540px,96vw);max-height:92dvh;max-width:none;background:var(--tile);border-radius:30px;box-shadow:0 22px 72px #0004;overflow:auto}
-#studio::backdrop {background:rgb(2 10 24 / 44%);backdrop-filter:blur(12px)}
-#studio header {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px 10px 24px;background:var(--tile);z-index:1;position:sticky;top:0}
+#studio {width:min(540px,96vw);max-height:92dvh;max-width:none;background:var(--sheet);border-radius:30px;box-shadow:0 22px 72px #0004;overflow:auto}
+#studio::backdrop {background:rgb(2 10 24 / 28%)}
+#studio header {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px 10px 24px;background:var(--header-tint);-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost);z-index:1;position:sticky;top:0}
 #studio h2 {margin:0;font-size:21px;letter-spacing:-.025em;overflow-wrap:anywhere}
 #studio-close {display:grid;place-items:center;min-height:44px;width:44px;background:var(--well)}
 .studio-body {padding:5px 24px 22px}
@@ -61,9 +78,9 @@
 #history-map {width:100%;margin:16px 0 8px;border-radius:20px;cursor:crosshair}
 .history-date {display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
 #history-time {width:100%;margin:10px 0;height:26px;accent-color:var(--action)}
-#history-tools {display:flex;gap:8px;flex-wrap:wrap}
-#history-tools button {flex:1}
-#studio .remove {color:light-dark(#b62325,#ff8689)}
+#studio .remove {color:light-dark(#901619,#ffa7a9)}
+#studio.plugin-picker .studio-body {display:grid;gap:6px}
+#studio.plugin-picker .studio-body button {background:var(--active);border-radius:16px;text-align:start;padding:10px 16px;overflow-wrap:anywhere}
 #studio .mod-row,#studio .mod-tools {display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 #studio .mod-row {border-bottom:1px solid var(--line);padding:14px 0}
 #studio .mod-row div {flex:1;min-width:152px;overflow-wrap:anywhere}
@@ -75,14 +92,14 @@
 #studio .slot-list {margin-bottom:18px}
 #studio .slot-list small {margin-top:5px;line-height:1.45}
 #studio .empty {text-align:center;color:var(--muted);margin:36px 0}
-#storm-mods {margin:0 -2px 12px}
-#storm-mods button {width:100%;border-radius:15px;text-align:left;display:flex;align-items:center;justify-content:space-between;background:var(--active);margin-top:6px;overflow-wrap:anywhere}
+#history-tools,#storm-mods {display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px;margin-block:8px}
+#history-tools button,#storm-mods button {border-radius:15px;background:var(--active);overflow-wrap:anywhere}
 #studio.plates {width:min(1110px,96vw)}
 .plate-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(298px,34%);align-items:center;gap:22px}
 .plate-grid canvas,.plate-preview {display:block;border-radius:14px;width:100%;min-width:0}
 #studio .plate-preview {padding:0;cursor:zoom-in;background:#090d11;align-self:center}
 #plate-viewer {position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;
-  padding:0;overflow:hidden;background:#080b10;border:0;border-radius:0;touch-action:none;overscroll-behavior:none}
+  padding:0;overflow:hidden;background:color-mix(in srgb,var(--ink-panel),#080b10 52%);border:0;border-radius:0;touch-action:none;overscroll-behavior:none}
 #plate-viewer[open] {display:grid;place-items:center}
 #plate-viewer::backdrop {background:transparent}
 #plate-viewer canvas {cursor:grab;transform-origin:center;touch-action:none}
@@ -105,7 +122,7 @@
   @starting-style {#plate-viewer.show-caption .photo-caption {opacity:0}}
 }
 .photo-controls {position:absolute;inset:var(--top) var(--right) auto auto;display:flex;gap:10px;flex-direction:row-reverse}
-.photo-controls button {background:#101621aa;backdrop-filter:blur(12px);color:white;display:grid;
+.photo-controls button {background:var(--ink-panel);backdrop-filter:var(--frost);color:white;display:grid;
   place-items:center;width:44px;height:44px;padding:0;border:1px solid #ffffff40}
 .photo-controls button.expanded path {d:path("m15 15 6 6M7 10h6")}
 .photo-controls svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
@@ -113,7 +130,7 @@
 .plate-grid aside {min-width:0;display:grid;gap:16px}
 .plate-grid .choices,.plate-grid .inputs,.plate-grid .row{display:flex;gap:7px;align-items:center;justify-content:space-between}
 .plate-grid .choices {border-radius:16px;background:var(--well);padding:4px;gap:0}
-.plate-grid .choices button {min-width:0;flex:auto;padding:2px 5px;font-size:13px;color:var(--muted)!important;border-radius:13px}
+.plate-grid .choices button {min-width:0;flex:auto;padding:2px 5px;font-size:13px;color:var(--label)!important;border-radius:13px}
 .plate-grid .choices [aria-pressed=true] {background:var(--tile);box-shadow:0 1px 6px #0002;color:var(--label)!important}
 .plate-grid label {font-size:14px;font-weight:550}
 .plate-grid .inputs label{min-width:0;flex:1;color:var(--muted)}
@@ -121,7 +138,6 @@
 .plate-grid input[type=number] {width:100%;font-size:17px;margin-top:6px}
 .plate-grid input[type=range]{accent-color:var(--accent);width:100%;margin:0;height:38px}
 .plate-grid .field{padding-top:8px;border-top:1px solid var(--line)}
-.plate-grid .exports {display:grid;gap:6px}
 @media(max-width:799px){
   .plate-grid {grid-template-columns:1fr}
   #studio.plates {width:min(540px,100vw)}

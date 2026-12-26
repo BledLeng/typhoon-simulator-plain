@@ -91,17 +91,19 @@ async function receive({ data }) {
     const profiles=detector?thermalColumns(field,details,data.systems,observer.width,observer.height):undefined;
     const channels=data.layer==='cloud'||data.layer==='day-night'?visibleChannels(field,details,data.systems,observer.windData,observer.light):null;
     archive?.record(field,details,data.systems,data.hours,observer,profiles,channels);
-    const pixels=bitmap?null:(observed||field.pixels(data.layer,blend));
+    const scalar=field.scalarProbe(data.layer);
+    const pixels=bitmap?null:(observed||field.pixels(data.layer,blend,undefined,scalar));
     const candidates = field.time - lastCandidates >= 6 ? field.candidates(data.systems) : [];
     if (field.time - lastCandidates >= 6) lastCandidates = field.time;
     const transfers=[bitmap||pixels.buffer];
     if(channels)transfers.push(channels.pixels.buffer);
     const surface=surfaceSnapshot(field);
     const winter=winterProbe(field,data.layer);
+    if(scalar)transfers.push(scalar.data.buffer);
     if(winter)transfers.push(winter.data.buffer);
     if(surface)transfers.push(surface.cover.buffer);
     if(rain)transfers.push(rain.bytes.buffer,...rain.nests.map(n=>n.bytes.buffer));
-    self.postMessage({ rain,surface,winter, width: bitmap?.width ?? (observed?observer.width:field.width), height: bitmap?.height ?? (observed?observer.height:field.height),
+    self.postMessage({ rain,surface,winter,scalar, width: bitmap?.width ?? (observed?observer.width:field.width), height: bitmap?.height ?? (observed?observer.height:field.height),
       ...(bitmap ? {bitmap} : {buffer:pixels.buffer}),detector,profiles,observation:observer.image?'global-gpu':'global-cpu',
       hours: data.hours, fieldHours: field.time, seasonDay:field.seasonDay, patches:[], channels, workMs: performance.now() - started,
       kernel: field.kernel ? 'wasm-f64' : 'js-reference',lanes:field.kernel?.lanes||1,
