@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(import.meta.url)('playwright');
-const apk=process.argv[2]||'android/dist/Circling-1.0.5.apk';
+const apk=process.argv[2]||'android/dist/Circling-1.0.6.apk';
 const origin='https://appassets.androidplatform.net';
 const files=new Set(execFileSync('unzip',['-Z1',apk],{encoding:'utf8'}).split('\n'));
 // The standalone engine needs its native code and memory-mappable Chromium data.
@@ -55,6 +55,10 @@ try{
   assert.equal((await p.innerText('#buy-coffee')).trim(),'请我喝杯咖啡');
   await p.tap('#buy-coffee');await shot('coffee');
   assert.equal(await p.innerText('#studio-title'),'请我喝杯咖啡');
+  const supportLink=p.locator('#studio .coffee-out');
+  assert.equal(await supportLink.getAttribute('href'),'https://ifdian.net/a/bledleng');
+  assert.equal(await supportLink.getAttribute('target'),'_self');
+  assert.equal(await p.locator('.coffee-options').count(),0);
   assert.equal(await p.isVisible('#studio-share'),false);
   assert.match(await p.$eval('#studio',e=>getComputedStyle(e).backgroundColor),/^rgba\(/);
   await back();

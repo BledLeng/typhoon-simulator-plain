@@ -81,7 +81,7 @@ public final class AtlasActivity extends Activity {
         web.loadUrl(LocalWeb.ORIGIN + "/index.html");
     }
     private static boolean isSupportPage(Uri uri) {
-        return uri.toString().matches("https://(afdian[.]com/a/[A-Za-z0-9_-]{1,80}|paypal[.]me/[A-Za-z0-9]{1,20}/(2|5|10)USD)");
+        return uri.toString().matches("https://(ifdian[.]net/a/[A-Za-z0-9_-]{1,80}|paypal[.]me/[A-Za-z0-9]{1,20}/(2|5|10)USD)");
     }
     private WebView createSurface() {
         WebView view = new WebView(this);

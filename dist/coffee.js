@@ -3,7 +3,7 @@ import {say} from './i18n.js';
 // Public identifiers only. Never store payment credentials here. A QR must be
 // approved by its issuer for online sharing. Nothing is sent on opening the sheet.
 export const support = {
-  afdian: '',       // creator slug from https://afdian.com/a/<slug>
+  afdian: 'bledleng', // creator slug from https://ifdian.net/a/<slug>
   paypal: '',       // public handle from https://paypal.me/<handle>
   wechat: {},       // e.g. {open:'support-wechat.png', 6:'support-wechat-6.png'}
   alipay: {}
@@ -21,7 +21,7 @@ export function channels(settings){
       fixed:n=>qrFile(images[n])});
   }
   if(typeof settings.afdian==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(settings.afdian))
-    items.push({id:'afdian',url:()=>'https://afdian.com/a/'+settings.afdian});
+    items.push({id:'afdian',url:()=>'https://ifdian.net/a/'+settings.afdian});
   if(typeof settings.paypal==='string'&&/^[a-zA-Z0-9]{1,20}$/.test(settings.paypal))
     items.push({id:'paypal',amounts:dollars,url:n=>dollars.includes(n)?
       'https://paypal.me/'+settings.paypal+'/'+n+'USD':null});
@@ -35,7 +35,8 @@ export function showSupport(body){
   const methods=document.createElement('div'),detail=document.createElement('div');
   methods.className='coffee-options';
   detail.className='coffee-detail';
-  body.append(methods,detail);
+  if(items.length>1)body.append(methods);
+  body.append(detail);
   const button=(label,fn)=>Object.assign(document.createElement('button'),{textContent:label,type:'button',onclick:fn});
   const select=(group,index)=>Array.from(group.children).forEach((el,i)=>el.setAttribute('aria-pressed',i===index));
   function choose(item,i){
@@ -64,7 +65,7 @@ export function showSupport(body){
       }else{
         const paypal=item.id==='paypal';
         note.textContent=paypal?say('前往 PayPal 核对收款人及美元金额。','Review the recipient and USD amount on PayPal.'):
-          say('在爱发电选择金额，再用微信或支付宝支付。','Choose a tier on Afdian and pay with WeChat Pay or Alipay.');
+          say('在爱发电选择方案或自选金额，付款前请核对金额和周期。','Choose a plan or your own amount on Afdian. Check the amount and duration before paying.');
         const link=Object.assign(document.createElement('a'),{
           className:'coffee-out',href:item.url(n),target:globalThis.CirclingAndroid?'_self':'_blank',
           rel:'noopener noreferrer',textContent:say('前往 ','Continue to ')+names[item.id]+' ↗'
@@ -76,6 +77,6 @@ export function showSupport(body){
     item.amounts?.forEach((n,j)=>amounts.append(button((item.id==='paypal'?'US$':'¥')+n,()=>amount(n,j))));
     amount(item.amounts?.[0],0);
   }
-  items.forEach((item,i)=>methods.append(button(names[item.id],()=>choose(item,i))));
+  if(items.length>1)items.forEach((item,i)=>methods.append(button(names[item.id],()=>choose(item,i))));
   choose(items[0],0);
 }

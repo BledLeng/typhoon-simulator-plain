@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {channels} from '../dist/coffee.js';
+import {channels,support} from '../dist/coffee.js';
 import {Mods,parseMod} from '../dist/mods.js';
 
 const plugin=path=>parseMod(readFileSync(new URL(path,import.meta.url),'utf8'));
@@ -21,6 +21,14 @@ test('published two-channel .tmod is importable alongside the official preset',(
   }
 });
 
+test('coffee sheet points to the public Circling creator page, not a feed or user profile',()=>{
+  const creator=channels(support).find(item=>item.id==='afdian');
+  assert.equal(creator.url(),'https://ifdian.net/a/bledleng');
+  for(const slug of ['../feed','https://example.org','bledleng/plan','bledleng#other']){
+    assert.deepEqual(channels({afdian:slug}),[]);
+  }
+});
+
 test('support actions require configured public handles or local, scoped assets',()=>{
   assert.deepEqual(channels({}),[]);
   assert.deepEqual(channels({paypal:'@wrong',afdian:'x?continue=bad',wechat:{6:'https://example.org/code.png'},alipay:{open:'../x.png'}}),[]);
@@ -29,7 +37,7 @@ test('support actions require configured public handles or local, scoped assets'
   assert.equal(wechat.fixed(12),false);
   assert.equal(wechat.image(12),'support-wechat.png');
   assert.deepEqual(alipay.amounts,[12]);
-  assert.equal(creator.url(),'https://afdian.com/a/demo-creator');
+  assert.equal(creator.url(),'https://ifdian.net/a/demo-creator');
   assert.equal(pp.url(5),'https://paypal.me/demo/5USD');
   assert.equal(pp.url(-1),null);
 });
