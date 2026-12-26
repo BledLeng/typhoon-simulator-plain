@@ -1,9 +1,11 @@
 import * as studio from './studio.js';
+import {bezier} from './interaction.js';
+const flyEase=bezier(.32,.06,.16,1);
 import {android,connectDevice} from './device.js';
 import {coastTarget,dragVelocity} from './map-math.js';
 import {initLanguage,t,say} from './i18n.js';
 import {samplePrecipitation} from './precipitation.js';
-import { REGION, clamp, project, unproject, fitRegion, worldAt, zoomAt, formatCoordinate, constrainView, traceLandRing } from './map-math.js';
+import { REGION, clamp, project, unproject, fitRegion, worldAt, zoomAt, constrainView, traceLandRing } from './map-math.js';
 import { WeatherSandbox } from './weather.js?v=cold-towers-52';
 import { Terrain } from './terrain.js';
 import { TerrainRaster } from './terrain-raster.js?v=rainbands-50';
@@ -19,8 +21,6 @@ const canvas = document.querySelector('#map');
 const context = canvas.getContext('2d', { alpha: false });
 const status = document.querySelector('#status');
 const retry = document.querySelector('#retry');
-const coordinates = document.querySelector('#coordinates');
-const distanceBar = document.querySelector('#distance');
 const zoomIn = document.querySelector('#zoom-in');
 const zoomOut = document.querySelector('#zoom-out');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -50,12 +50,15 @@ let velocity=null;
 let weather = null;
 let tapCandidate = null;
 let pendingTap=null, holdTimer=0;
+let dismissPointer=null;
 function clearTouch(){
   clearTimeout(holdTimer);
-  clearTimeout(pendingTap?.timer);
   pendingTap=null;
 }
 document.addEventListener('pointerdown',e=>{
+  // Record this before the document-level outside-click handler closes it.
+  dismissPointer=e.target===canvas&&e.pointerType==='touch'&&
+    (weather?.menu.isOpen||weather?.layerMenu.isOpen)?e.pointerId:null;
   if(e.target!==canvas)clearTouch();
 },true);
 const terrain = new TerrainRaster();
@@ -102,8 +105,8 @@ function draw(time) {
   frame = 0;
   if(animation){
     const {tau,from,to,started}=animation;
-    const progress=reducedMotion.matches?1:clamp((time-started)/(tau?5*tau:310),0,1);
-    const eased=tau?(1-Math.exp(-5*progress))/(1-Math.exp(-5)):1-(1-progress)**4;
+    const progress=reducedMotion.matches?1:clamp((time-started)/(tau?5*tau:345),0,1);
+    const eased=tau?(1-Math.exp(-5*progress))/(1-Math.exp(-5)):flyEase(progress);
     for(const key of ['x','y'])camera[key]=from[key]+(to[key]-from[key])*eased;
     camera.scale=from.scale*(to.scale/from.scale)**eased;
     constrainCamera();
@@ -115,6 +118,7 @@ function draw(time) {
     weather.clouds.view = { west: nw.longitude, east: se.longitude, north: nw.latitude, south: se.latitude };
   }
   weather?.update(time);
+  if(weather)studio.refreshGlobe();
   if(probePointer)showLayerProbe();
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   const currentTerrainKey = [width, height, ratio, camera.x, camera.y, camera.scale, loaded].join(':');
@@ -126,14 +130,7 @@ function draw(time) {
   }
   paintedKey = currentPaintKey;
   const renderStarted = performance.now();
-  if (distanceBar.dataset.view !== camera.y+':'+camera.scale) {
-    const kmPerPixel = 6371/(Math.cosh(camera.y)*camera.scale);
-    const unit = 10**Math.floor(Math.log10(114*kmPerPixel));
-    const km = [5,2,1].find(n=>n*unit <= 114*kmPerPixel)*unit;
-    distanceBar.style.width = km/kmPerPixel+'px';
-    distanceBar.textContent = km+' km';
-    distanceBar.dataset.view = camera.y+':'+camera.scale;
-  }
+  if(canvas.dataset.view!==currentTerrainKey)canvas.dataset.view=currentTerrainKey;
   const layer = weather?.clouds.lastLayer ?? weather?.clouds.layer;
   const palette = layer==='precipitation'?RAIN_MAP:layer?.startsWith('ir-') || layer === 'infrared' ? INFRARED_MAP : WATER_MAP;
   const snow = layer==='snow' ? weather?.clouds.presentation.current
@@ -292,17 +289,19 @@ canvas.addEventListener('pointerdown', event => {
   if (event.button !== 0 || (event.pointerType === 'mouse' && event.ctrlKey)) return;
   const position = point(event);
   const touch=event.pointerType==='touch';
-  const second=touch&&pendingTap&&Math.hypot(position.x-pendingTap.x,position.y-pendingTap.y)<32;
+  const second=touch&&pendingTap&&event.timeStamp-pendingTap.at<295&&
+    Math.hypot(position.x-pendingTap.x,position.y-pendingTap.y)<32;
   clearTouch();
   if (!pointers.size) {
     velocity={x:0,y:0,at:event.timeStamp,touch:event.pointerType!=='mouse'};
     tapCandidate = { id: event.pointerId, ...position, slop: event.pointerType === 'mouse' ? 5 : 8 };
     if(touch){
       tapCandidate.second=second;
-      tapCandidate.dismiss=weather?.menu.isOpen||weather?.layerMenu.isOpen;
+      tapCandidate.dismiss=dismissPointer===event.pointerId;
       if(!second&&!tapCandidate.dismiss)holdTimer=setTimeout(()=>{
         if(tapCandidate?.id!==event.pointerId || pointers.size!==1 || studio.blocked())return;
         tapCandidate.held=true;
+        android?.feedback?.(true);
         if(probeMap()&&weather.sim.selectedId===null){
           probePointer=position;showLayerProbe();
         }else weather?.tap(position);
@@ -321,9 +320,6 @@ canvas.addEventListener('pointerdown', event => {
 });
 canvas.addEventListener('pointermove', event => {
   const position = point(event);
-  const world = worldAt(camera, width, height, position.x, position.y);
-  const location = unproject(world.x, world.y);
-  coordinates.textContent = formatCoordinate(location.longitude, location.latitude);
   if (!pointers.size) weather?.move(position);
   if(!pointers.size&&event.pointerType!=='touch'&&probeMap()){
     probePointer=position;showLayerProbe();
@@ -363,12 +359,9 @@ function endGesture(event) {
       if(event.pointerType!=='touch')weather?.tap(p);
       else if(tap.second)changeZoom(2,p.x,p.y,true);
       else weather?.tap(p,position=>{
-        // Defer only blank water/land. A storm hit, a panel dismissal
-        // or an intervention must not wait for a possible second tap.
-        pendingTap={...position,timer:setTimeout(()=>{
-          pendingTap=null;
-          if(!studio.blocked()&&!document.hidden&&!pointers.size)weather.offerSpawn(position);
-        },250)};
+        // Only a hold may create on touch. A second tap zooms, and
+        // an isolated tap leaves no delayed action behind.
+        if(!weather.atlas.collapse(false))pendingTap={...position,at:event.timeStamp};
       });
     }
   }else if(event.type==='pointerup'&&!pointers.size&&velocity&&!reducedMotion.matches){
@@ -455,6 +448,7 @@ async function loadLand() {
       }
     });
     studio.attachStudio(weather,landPath,coastPath,{
+      camera:()=>camera,
       read:()=>({x:camera.x,y:camera.y,zoom:camera.scale/homeScale}),
       apply(view){
         animation=null;cancelGesture();

@@ -26,6 +26,11 @@ try{
       for(const slot of document.querySelectorAll('.range-slot,.ticks')){
         if(slot.offsetWidth&&!getComputedStyle(slot,'::before').clipPath.startsWith('path('))
           missing.push(slot.className+'::before');
+        if(slot.offsetWidth&&slot.closest('.setting')){
+          const track=getComputedStyle(slot,'::before'),width=slot.querySelector('input').offsetWidth;
+          if(width<1||Math.abs(parseFloat(track.width)-width)>1||track.backgroundImage==='none')
+            missing.push('environment rail: '+track.width+' / '+width);
+        }
       }
       return missing;
     });
@@ -62,7 +67,9 @@ try{
   await p.mouse.up();
   await p.waitForSelector('[data-product="convection"][aria-pressed=true]');
   assert.ok(await p.locator('#layer-menu[hidden]').count());
-  await click('#environment-edit-toggle');await click('#tab-2');
+  await click('#environment-edit-toggle');
+  await click('[aria-controls="adjust-seaTemperature"]');await still('desktop-rail');
+  await click('[aria-controls="adjust-seaTemperature"]');await click('#tab-2');
   await still('settings');
   await click('#editor-close');
   await click('#find');await p.fill('#query','01W');
@@ -91,7 +98,8 @@ try{
   for(const [width,height] of [[390,844],[320,640],[760,390]]){
     await p.setViewportSize({width,height});await still('sheet-'+width);
     assert.ok(await p.isHidden('#save-loop'));
-    await click('#studio-share');await still('share-'+width);
+    await click('#studio-share');await click('.format:last-child');
+    await click('#save-title');await still('share-'+width);
     const rect=await p.evaluate(()=>{
       const d=document.querySelector('#studio'),b=d.getBoundingClientRect();
       const y=document.querySelector('#save-loop').getBoundingClientRect().bottom;
@@ -104,7 +112,7 @@ try{
     assert.ok(await p.isVisible('#studio'));
   }
   await p.setViewportSize({width:390,height:844});await p.waitForTimeout(370);
-  await p.fill('#obs-wind','129.3');
+  await click('#edit-advisory');await p.fill('#obs-wind','129.3');
   const original=await p.inputValue('#obs-time');
   const content=()=>p.locator('.plate-preview canvas').evaluate(c=>c.toDataURL());
   const png=await content();
@@ -153,10 +161,12 @@ try{
   await click('#close-panel');
   assert.ok(await p.locator('#environment-panel[hidden]').count());
   await p.emulateMedia({reducedMotion:'reduce',colorScheme:'dark'});
+  assert.ok(await p.isVisible('#environment-edit-toggle'));
   await click('#environment-edit-toggle');await still('mobile-settings');
   const tabTop=async()=>Math.round((await p.locator('#tab-0').boundingBox()).y);
   const fixed=await tabTop();
   await click('#tab-0');
+  await click('[aria-controls="adjust-humidity"]');await still('mobile-rail');
   const list=p.locator('.environment-scroll');
   const before=await list.evaluate(el=>{el.scrollTop=111;return el.scrollTop});
   await click('#tab-1');assert.equal(await tabTop(),fixed);

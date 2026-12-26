@@ -1,6 +1,6 @@
 # Circling for Android
 
-Android 11+ / arm64-v8a. Circling 1.0.6 embeds Chromium 144.0.7559.250
+Android 11+ / arm64-v8a. Circling 1.0.9 embeds Chromium 144.0.7559.250
 via [OpenWebView 0.1.59](https://central.sonatype.com/artifact/io.github.openwebview/openwebview/0.1.59).
 The map and credits use the bundled engine, with no System WebView fallback.
 The engine is updated with the APK, not through the system provider.
@@ -13,7 +13,13 @@ deletes the old System WebView and WPE profiles. Saves from those profiles
 are not automatically visible. A high refresh request is a preference,
 not a guaranteed frame rate.
 
-- Tap a storm to inspect it. Tap empty space to create a system there.
+- Tap the globe to enter the map. Tap a storm to inspect it, or tap empty
+  space to dismiss a panel. On satellite imagery, touch and hold empty
+  space, choose a system and radius, then expand Creation options to confirm.
+  Tap the time to pause or resume, or the date to schedule a pause.
+  Map tools are on the right. The swirl on Home opens language and credits.
+  The globe shows the current cloud field even when returning from infrared.
+  The keyboard overlays the map and limits the search results, not the viewport.
   Drag to pan, pinch or double-tap to zoom. Hold on rain/snow layers
   to sample the current field and slide the probe.
 - Drag the sheet title down to dismiss, or press Back. Back from the map
@@ -34,7 +40,7 @@ and pass `--offline` to build with pre-cached Gradle dependencies.
 
 ```sh
 bash android/build.sh
-node tools/android-smoke.mjs android/dist/Circling-1.0.6.apk
+node tools/android-smoke.mjs android/dist/Circling-1.0.9.apk
 ```
 
 Set `JAVA_HOME`, `ANDROID_HOME`, and optionally `BUILD_TOOLS` or `GRADLE`

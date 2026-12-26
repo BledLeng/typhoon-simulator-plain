@@ -8,8 +8,9 @@ const eventControls = [
   {key:'eventDuration', label:'持续时间', min:12, max:120, step:12, unit:'h', group:'事件'},
 ];
 const specs = [...ENV_CONTROLS, ...eventControls];
-const range = s => `<label class="setting" for="env-${s.key}"><span>${s.label}<output for="env-${s.key}"></output></span>
-  <input type="range" id="env-${s.key}" data-key="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}"></label>`;
+const range = s => `<div class="setting">
+  <button type="button" aria-expanded="false" aria-controls="adjust-${s.key}"><span id="name-${s.key}">${s.label}</span><output for="env-${s.key}"></output></button>
+  <div id="adjust-${s.key}" hidden><input type="range" aria-labelledby="name-${s.key}" id="env-${s.key}" data-key="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}"></div></div>`;
 
 import {segments,dragSheet,sliders} from './interaction.js';
 export class EnvironmentEditor {
@@ -26,6 +27,14 @@ export class EnvironmentEditor {
       <p id="genesis-note">生成倍率只调节概率；即便调到 4×，也需要适宜的环境。</p><button id="reset-environment">恢复本次随机环境</button></div>`;
     bindMarkup(el);
     this.controls = specs.map(spec => [spec, el.querySelector('#env-'+spec.key)]);
+    for(const button of el.querySelectorAll('.setting button')){
+      const adjust=document.getElementById(button.getAttribute('aria-controls'));
+      button.onclick=()=>{
+        adjust.hidden=!adjust.hidden;
+        button.setAttribute('aria-expanded',String(!adjust.hidden));
+        if(!adjust.hidden)adjust.scrollIntoView({block:'nearest'});
+      };
+    }
     const tabs = [...el.querySelectorAll('[role=tab]')];
     const scroll=el.querySelector('.environment-scroll');
     const offsets=tabs.map(()=>0);
@@ -98,7 +107,7 @@ export class EnvironmentEditor {
         : Number(v.toFixed(2))+t(s.unit);
       if(input.getAttribute('aria-valuetext')!==text){
         input.setAttribute('aria-valuetext',text);
-        input.labels[0].querySelector('output').textContent=text;
+        input.closest('.setting').querySelector('output').textContent=text;
       }
     });
     this.syncFill();

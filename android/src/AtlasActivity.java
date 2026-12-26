@@ -30,6 +30,8 @@ public final class AtlasActivity extends Activity {
     private FrameLayout root;
     private final Exports exports = new Exports(this);
     private Insets safe = Insets.NONE;
+    private int imeBottom;
+    private long lastFeedback;
     private boolean ready, backPending;
 
     @Override public void onCreate(Bundle state) {
@@ -39,10 +41,9 @@ public final class AtlasActivity extends Activity {
         root.setBackgroundColor(0xff050c16);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            // Resize once for the keyboard; keep the map behind the system bars.
-            v.setPadding(0,0,0,ime);
-            safe = Insets.of(bars.left,bars.top,bars.right,ime > 0 ? 0 : bars.bottom);
+            // Keep Chromium full-size behind the IME. Only the active sheet needs its height.
+            imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            safe = bars;
             updateInsets();
             return WindowInsets.CONSUMED;
         });
@@ -103,7 +104,16 @@ public final class AtlasActivity extends Activity {
     private void updateInsets() {
         if (!ready || isDestroyed()) return;
         web.evaluateJavascript("window.circlingInsets?.(" + safe.left + "," + safe.top + ","
-                + safe.right + "," + safe.bottom + ")",null);
+                + safe.right + "," + safe.bottom + "," + imeBottom + ")",null);
+    }
+    void feedback(boolean hold) {
+        runOnUiThread(() -> {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (isDestroyed() || !hasWindowFocus() || now-lastFeedback < 60) return;
+            lastFeedback = now;
+            root.performHapticFeedback(hold ? android.view.HapticFeedbackConstants.LONG_PRESS
+                    : android.view.HapticFeedbackConstants.CLOCK_TICK);
+        });
     }
     @Override public void onBackPressed() { handleBack(); }
     private void handleBack() {

@@ -63,6 +63,7 @@ try{
     await p.locator('.choices button').last().click();
     await snap('plugin');
     await click('studio-share');
+    await click('save-title');
     const download=p.waitForEvent('download');
     await click('save-image');
     const file=await download;

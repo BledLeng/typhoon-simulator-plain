@@ -24,6 +24,7 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
     await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.querySelector('#sim-calendar').textContent==='8月28日 · 冬季');
     await click('environment-edit-toggle');
+    await page.click('[aria-controls="adjust-seasonDay"]');
     await page.locator('#env-seasonDay').press('Home');
     assert.equal(await page.textContent('#sim-calendar'),'1月1日 · 夏季');
     await click('reset-environment');
@@ -34,9 +35,9 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
     assert.match(pressed[0],/brightness\(0\.76\)/);
     assert.equal(pressed[1],'none');await page.mouse.up();
     await page.waitForSelector('.hide-info');
-    assert.ok(await page.isHidden('#system-count'));
+    assert.equal(await page.locator('#system-count,.map-footer,#bearing').count(),0);
     await page.keyboard.press('h');
-    assert.ok(await page.isVisible('#system-count'));
+    assert.equal(await page.locator('.hide-info').count(),0);
     assert.equal(await page.locator('#landfall-sound,#environment-toggle,#grid-toggle,#wind-rings').count(),0);
     await click('find');
     await page.fill('#query','01W');
@@ -93,7 +94,10 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
       }
     }
     assert.equal((await data()).simulationHours,time);
-    await click('language-toggle');
+    assert.ok(await page.isHidden('#language-toggle'));
+    await click('open-home');await click('home-settings');await click('language-toggle');
+    await click('play-game');await page.waitForSelector('#home',{state:'hidden'});
+    await click('time-reveal');
     assert.equal(await page.textContent('#sim-calendar'),'Aug 28 · Summer');
     await page.selectOption('#time-rate','24');
     const n=Math.floor(Number(time))+1+17/60;
@@ -108,7 +112,7 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
     for (const [width,height] of [[1440,900],[1024,768],[740,680],[390,844],[320,640],[780,375]]) {
       await page.setViewportSize({width,height});
       await page.waitForTimeout(160);
-      const clipped = await page.evaluate(()=>[...document.querySelectorAll('#find,.map-tools,#products,.simulation-clock,.environment-launcher')].filter(el=>{
+      const clipped = await page.evaluate(()=>[...document.querySelectorAll('#find,.map-tools,#products,.simulation-clock')].filter(el=>{
         const r=el.getBoundingClientRect(); return r.left<-.5 || r.right>innerWidth+.5 || r.bottom>innerHeight+.5 || el.scrollWidth>el.clientWidth+1;
       }).map(e=>e.id||e.className));
       assert.deepEqual(clipped,[],width+'x'+height+': '+clipped);

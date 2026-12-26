@@ -98,13 +98,14 @@ try{
       await page.waitForSelector('#storm-mods button');
       await capture('info');
       await page.click('#storm-mods button');
-      await page.waitForSelector('#obs-wind');
+      await page.waitForSelector('#edit-advisory');
+      await page.click('#edit-advisory');
       await page.locator('.choices button').first().click();
       await capture('studio');
       for(const [i,key] of ['water','ott','rb'].entries()){
         await page.locator('.choices button').nth(i).click();
         const file=page.waitForEvent('download');
-        await page.click('#studio-share');await page.click('#save-image');
+        await page.click('#studio-share');await page.click('#save-title');await page.click('#save-image');
         await (await file).saveAs(process.env.SERIES+'-'+key+'.png');
       }
     }

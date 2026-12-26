@@ -28,7 +28,7 @@ try{
  });
  assert.ok(past.count>=2);
  for(const scope of ['run','saves']){
-   await p.click('#find');await p.click('[data-scope='+scope+']');
+   await p.click('#find');await p.click('#search-source');await p.click('[data-scope='+scope+']');
    await p.fill('#query',scope==='run'?'01w':'legacy');
    await p.click('#matches .history-result');
    await p.waitForSelector('#history-map');
@@ -41,6 +41,7 @@ try{
    const result=p.waitForEvent('download');
    assert.ok(await p.isHidden('#save-image'));
    await p.click('#studio-share');
+   await p.click('#save-title');
    await p.click('#save-image');
    const file=await result;
    assert.match(file.suggestedFilename(),/ir-ott.*png$/);

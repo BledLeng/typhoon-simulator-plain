@@ -53,10 +53,13 @@ button,select,input[type=range] {-webkit-tap-highlight-color:transparent}
   scrollbar-width:thin;overscroll-behavior:contain;
 }
 @media (prefers-reduced-motion:no-preference){
-  :root {--settle:cubic-bezier(.18,.84,.22,1);--snap:cubic-bezier(.24,1.06,.35,1)}
-  .segmented > .segment-fill {transition:transform .12s ease-out,width .12s ease-out}
+  :root {
+    --settle:cubic-bezier(.26,.18,.12,1);--snap:cubic-bezier(.28,.24,.16,1);
+    --open:cubic-bezier(.30,.06,.12,1);--leave:cubic-bezier(.42,0,.68,.34)
+  }
+  .segmented > .segment-fill {transition:transform .21s var(--snap),width .21s var(--snap)}
   .segmented.relayout > .segment-fill {transition:none}
-  #studio,#environment-editor {transition:translate .14s ease-out}
+  #studio,#environment-editor {transition:translate .23s var(--settle)}
 }
 /* Press feedback is tonal, independent of hover and selected state. */
 button:active:not(:disabled),#home button:active:not(:disabled),summary:active {
@@ -83,7 +86,7 @@ input[type=range]::-webkit-slider-thumb {
 }
 input[type=range]::-moz-range-thumb {width:29px;height:24px;border:0;border-radius:99px;background:white;box-shadow:0 0 0 .5px #0e1c3214,0 2px 6px #0e203832}
 @media (prefers-reduced-motion:no-preference){
-  input[type=range]::-webkit-slider-thumb {transition:scale .24s var(--snap)}
+  input[type=range]::-webkit-slider-thumb {transition:scale .16s var(--snap)}
   input[type=range]:active::-webkit-slider-thumb {scale:1.12 1.08}
 }
 @media(forced-colors:none){
@@ -190,7 +193,7 @@ input[type=range]::-moz-range-thumb {width:29px;height:24px;border:0;border-radi
   -webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-wrap:balance}
 #environment-panel .panel-title #expand-storm {min-height:44px;padding-block:2px}
 #studio h2 {line-height:1.2;text-wrap:balance}
-#studio.plates #obs-note {min-height:1.5em}
+#studio.plates #obs-note {min-height:1.5em;display:block}
 #studio .plate-grid .choices button {font-weight:600}
 #environment-panel #system-metrics {grid-column:2;grid-row:1;margin:1px 0}
 #environment-panel #system-metrics b {font-size:18px;line-height:1.2}
@@ -205,6 +208,29 @@ input[type=range]::-moz-range-thumb {width:29px;height:24px;border:0;border-radi
   font:500 14px system-ui;background:var(--popover);width:min(238px,calc(100vw - 24px));border-radius:21px
 }
 .share-menu button {width:100%;font-size:14px;line-height:1.35;text-align:left;border-radius:16px;overflow-wrap:anywhere}
+#spawn-menu {width:min(302px,calc(100% - 16px))}
+:is(#spawn-menu,#studio-actions) .option-title {
+  display:flex;justify-content:center;gap:6px;align-items:center;min-height:44px;
+  color:var(--label);font-size:15px;font-weight:630
+}
+.option-title svg {width:15px;height:15px;color:var(--muted)}
+.option-title[aria-expanded=true] svg {transform:rotate(180deg)}
+.option-slot {min-height:44px;display:grid;align-items:center}
+.option-summary {display:flex;align-items:center;justify-content:space-between;gap:4px;
+  padding:0 10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.option-summary span+span {color:var(--label);font-weight:580}
+:is(#spawn-menu,#studio-actions) .option-command {
+  background:var(--action);color:var(--on-action);text-align:center;justify-content:center;min-height:44px
+}
+.section-caption {color:var(--muted);font-size:12px;font-weight:560;padding:10px 10px 5px}
+#studio-actions .format,#spawn-menu [data-spawn] {display:flex;align-items:center;gap:8px;
+  color:var(--label);font-weight:500;border-radius:15px}
+#studio-actions .format[aria-pressed=true],#spawn-menu [data-spawn][aria-pressed=true] {color:var(--accent);font-weight:620}
+:is(.format,[data-spawn])[aria-pressed=true]::after {
+  content:"";flex:none;width:11px;height:6px;margin:0 5px 3px auto;transform:rotate(-45deg);
+  border-left:2px solid currentColor;border-bottom:2px solid currentColor
+}
+.spawn-size[inert] {opacity:.45}
 @media(max-width:760px){
   #environment-panel {width:min(480px,calc(100% - var(--left) - var(--right)))}
   .inspector-content {grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto minmax(0,1fr);

@@ -234,7 +234,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                 }
                 remaining -= 1
                 if testing && [76, 60, 1].contains(remaining) {
-                    let js = "JSON.stringify({visibility:document.visibilityState,map:document.querySelector('#map')?.dataset,error:window.testError,status:document.querySelector('#system-count')?.textContent})"
+                    let js = "JSON.stringify({visibility:document.visibilityState,map:document.querySelector('#map')?.dataset,error:window.testError})"
                     if let diagnostics = try? await view.evaluateJavaScript(js) {
                         print("Startup:", diagnostics)
                     }
@@ -246,11 +246,15 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                     ready = true
                     if testing {
                         let test = """
-                        (()=>{const b=id=>document.getElementById(id);b('play-game').click();b('pause').click();b('layer-toggle').click();
+                        const b=id=>document.getElementById(id);
+                        b('play-game').click();
+                        for(let i=0;b('home').open&&i<80;i++)await new Promise(resolve=>setTimeout(resolve,80));
+                        if(b('home').open)return false;
+                        b('pause').click();b('layer-toggle').click();
                         const ok=!b('layer-menu').hidden;b('layer-menu').querySelector('[data-layer="ir-ott"]').click();
-                        return ok && b('map').closest('main').dataset.cloudLayer==='ir-ott' && b('layer-menu').hidden})()
+                        return ok && b('map').closest('main').dataset.cloudLayer==='ir-ott' && b('layer-menu').hidden;
                         """
-                        guard let ok = try? await view.evaluateJavaScript(test) as? Bool, ok else { fail("Map controls"); return }
+                        guard let ok = try? await view.callAsyncJavaScript(test, arguments: [:], in: nil, contentWorld: .page) as? Bool, ok else { fail("Map controls"); return }
                         let saveTest = """
                         const wait=async (stage,fn)=>{
                           window.testStage=stage;
@@ -274,6 +278,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                           click('#open-home');click('#manage-saves');
                           await wait(key+': open',()=>document.querySelector('#studio[open]:not([aria-busy]) #save-run:enabled'));
                           document.querySelector('#save-name').value='Self-test';
+                          click('#studio-title button');
                           click('#save-run');
                           await wait(key+': write',()=>document.querySelector('#studio[open]:not([aria-busy]) .open-save'));
                           if(document.querySelector('.slot-list strong').textContent!=='Self-test')return false;
@@ -285,6 +290,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                           await wait(key+': delete',()=>document.querySelector('#studio[open]:not([aria-busy]) .slot-list .empty'));
                           const map=document.querySelector('#map');
                           click('#studio-close');click('#play-game');
+                          await wait(key+': return',()=>!document.querySelector('#home[open]'));
                           return map.closest('main').dataset.cloudLayer===key && map.dataset.renderedLayer===key && +map.dataset.cloudWorkerFrames>0;
                         };
                         for(const layer of ['snow','outbreak','precipitation']){
@@ -300,7 +306,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                             const tap=()=>$('#map').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
                             $('[data-product="cloud"]').click();
                             tap();
-                            if(!$('#spawn-menu').hidden){$('[data-spawn="low"]').click();tap()}
+                            if(!$('#spawn-menu').hidden){$('[data-spawn="low"]').click();$('#spawn-title').click();$('#spawn-go').click();tap()}
                             const wait=async selector=>{
                               window.testStage=selector;
                               for(let i=0;i<80;i++){

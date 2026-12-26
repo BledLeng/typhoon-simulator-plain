@@ -8,6 +8,8 @@ A typhoon moves west across the Philippine Sea. Where did it take the most heat 
 
 Circling runs a global cyclone simulation on your device. Start with a random world or create a disturbance and steer it yourself. **All storms and satellite images here are simulated. This is not a forecast or live weather feed.**
 
+**[What's new in 1.0.9](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.9)** · [Two-minute 4K film](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.9/Circling-1.0.9-4K.mp4) · [01E Jicama crosses 180° · 25 s](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.9/Circling-01E-Jicama-1080p.mp4)
+
 ## Downloads
 
 | Platform | Get it | What to expect |
@@ -20,7 +22,7 @@ Circling runs a global cyclone simulation on your device. Start with a random wo
 
 ## One storm, four questions
 
-Open the [Pacific scenario](https://bledleng.github.io/typhoon-simulator-plain/?lang=en&case=pacific), set the timeline to **19:00** on day one and choose **6 h/s**. The clock stops at the requested minute. Search for `01W` and zoom in once. These captures use that procedure with seed 117. The scenario fixes initial conditions, not the track.
+Open the [Pacific scenario](https://bledleng.github.io/typhoon-simulator-plain/?lang=en&case=pacific), select the date to reveal the timeline, set it to **19:00** on day one and choose **6 h/s**. The clock stops at the requested minute. Search for `01W` and zoom in once. These captures use that procedure with seed 117. The scenario fixes initial conditions, not the track.
 
 | What wraps around the eye? | Where are the cold cloud tops? |
 | :--- | :--- |
@@ -33,12 +35,13 @@ Open the [Pacific scenario](https://bledleng.github.io/typhoon-simulator-plain/?
 
 ## Running a world
 
-[![Circling start screen with Start, Saves and plugin controls](docs/views/en-home.jpg)](docs/views/en-home.jpg)
+[![Circling globe, saves and plugin controls](docs/views/en-home.jpg)](docs/views/en-home.jpg)
 
-- **Create.** Drag to pan. Click or tap empty sea to add a disturbance. Choose a random initial circulation radius (70–800 km), or set one from 70 to 2,600 km. Pinch, double-tap or use the mouse wheel to zoom.
+- **Enter the map.** Select the globe. The top-left swirl opens language and credits. Return with the back arrow; the globe shows clouds from your current world.
+- **Create.** In Satellite, click open water with a mouse or press and hold on a touchscreen. Pick a disturbance, set the radius, then expand **Creation options** and confirm. Choose a random initial circulation radius (70–800 km), or set one from 70 to 2,600 km. Pinch, double-tap or use the mouse wheel to zoom.
 - **Watch or steer.** Selecting a storm only opens its bar. Expand the name for details. Choose the steering action or press **Shift** to change heading; **Esc** releases it. The environment still controls speed.
-- **Time.** The bottom slider schedules a stop, not a rewind. Select × to cancel. The speed menu sets a target between 1 and 24 simulated hours per second; the measured rate is shown separately.
-- **Save and revisit.** Open **Home → Saves** to save the current simulation. Loading restores a paused world. Search by name or ID across the current run and saved worlds to inspect a track without resuming it. Search covers game history, not a historical storm database.
+- **Time.** Select the time to pause or resume. Select the date to reveal the slider and schedule a stop. It does not rewind the simulation. Select × to cancel. The speed menu sets a target between 1 and 24 simulated hours per second; the measured rate is shown separately.
+- **Save and revisit.** Return to **Home → Saves**, open the **Saves** heading and choose **Save as a new run**. Loading restores a paused world. Search by name or ID across the current run and saved worlds to inspect a track without resuming it. Search covers game history, not a historical storm database.
 - **Storage.** Browser saves belong to the current site and port. The Mac and Android apps keep separate local profiles. The standalone Chromium Android build does not migrate saves from WPE or System WebView. Clearing site or app data can erase saves.
 
 ## Make a plugin
@@ -62,8 +65,8 @@ A `.tmod` is a UTF-8 JSON file that configures the satellite viewer. It cannot e
 ```
 
 1. Download the file or save this block as `wide-ir.tmod`, not `wide-ir.tmod.txt`. Use a plain text editor. Change the ID before making your own copy.
-2. Choose **Home → Add plugin** and select the file. Choose **Resume** or **Start**. Select a storm. With several plugins installed, open **Plugins → Wide infrared** in the storm bar. A single installed plugin opens directly.
-3. Toggle **IR · OTT** and **IR · RB**. Scrub the lifetime slider or play at **6 fps**. Select **Share → Save image** for PNG, or **Save animation** for APNG when you have multiple frames.
+2. Choose **Home → Add plugin** and select the file. Select the globe to return to the map. Select a storm. With several plugins installed, open **Plugins → Wide infrared** in the storm bar. A single installed plugin opens directly.
+3. Toggle **IR · OTT** and **IR · RB**. Scrub the lifetime slider or play at **6 fps**. Open **Share**, choose PNG or APNG, then expand **Save options** and confirm. APNG requires multiple frames.
 
 [![Wide infrared running on 01W with the RB palette and 6 fps selected](docs/views/en-plugin.jpg)](docs/views/en-plugin.jpg)
 

@@ -21,6 +21,12 @@ export function bindAtlas(weather, labels, fly) {
   const products = [...document.querySelectorAll('[data-product]')];
   segments($('#products'),'[aria-pressed=true],.active');
   sliders($('#spawn-menu'));
+  const calendar=$('#time-reveal');
+  function toggle(trigger,show=trigger.getAttribute('aria-expanded')!=='true'){
+    trigger.setAttribute('aria-expanded',String(show));
+    for(const id of trigger.getAttribute('aria-controls').split(' '))$('#'+id).hidden=!show;
+  }
+  calendar.onclick=()=>toggle(calendar);
   let nextStop = null, chosenHour = null;
   $('#find kbd').textContent = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   for (const rate of TIME_RATES) speed.add(new Option(rate+' h/s', rate));
@@ -78,9 +84,11 @@ export function bindAtlas(weather, labels, fly) {
     list.replaceChildren();
     const row = (title, detail, lon, lat, storm) => {
       const item = document.createElement('button'), meta = document.createElement('small');
+      item.className=storm?'storm-result':'place-result';
       meta.textContent = detail;
       item.dataset.result=storm?`storm:${storm.id}`:`place:${lon}:${lat}`;
-      item.append(title,meta);
+      const name=document.createElement('span');
+      name.textContent=title;item.append(name,meta);
       item.onclick = () => {
         dialog.close();
         weather.pan();
@@ -126,7 +134,7 @@ export function bindAtlas(weather, labels, fly) {
   dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
   $('#find').onclick = () => {
     weather.menu.close(); weather.layerMenu.close(); weather.editor.show(false);
-    query.value = ''; dialog.showModal();history.open();query.focus();
+    query.value = ''; dialog.showModal();history.open();query.focus({preventScroll:true});
   };
   document.addEventListener('keydown', e => {
     if (e.isComposing || dialog.open || weather.ranking.open || weather.studio?.blocked()) return;
@@ -140,6 +148,12 @@ export function bindAtlas(weather, labels, fly) {
   $('#steer').onclick = () => weather.beginIntervention();
   $('#stop').onclick = () => weather.release();
   return {
+    collapse(restoreFocus=true){
+      if(calendar.getAttribute('aria-expanded')!=='true')return false;
+      toggle(calendar,false);
+      if(restoreFocus)calendar.focus({preventScroll:true});
+      return true;
+    },
     schedule:()=>({nextStop,chosenHour}),
     restore(schedule){({nextStop,chosenHour}=schedule);preview=null;hint.hidden=true},
     localize() {

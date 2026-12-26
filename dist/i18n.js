@@ -44,7 +44,7 @@ export function initLanguage(changed) {
     button.lang=say('en','zh-CN');
     button.setAttribute('aria-label',say('Switch to English','切换到中文'));
     button.title=say('Switch to English','切换到中文');
-    document.querySelector('.map-footer a').href='./credits.html?lang='+language;
+    document.querySelector('#home-options a').href='./credits.html?lang='+language;
   };
   bindMarkup(document);update();
   button.addEventListener('click',()=>{

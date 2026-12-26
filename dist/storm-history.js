@@ -33,11 +33,18 @@ export function unwrapped(path) {
 export function historySearch(weather,dialog,query,list,results){
   let scope='all',saved=[],loading=false,failed=false,epoch=0;
   const tabs=dialog.querySelector('nav');
+  const source=dialog.querySelector('#search-source');
+  function reveal(open){
+    tabs.hidden=!open;
+    source.setAttribute('aria-expanded',String(open));
+  }
+  source.onclick=()=>reveal(tabs.hidden);
   function refresh(){
     for(const el of tabs.children){
       el.textContent=el.dataset.scope==='all'?say('全部','All'):
         el.dataset.scope==='run'?say('本局历史','This run'):say('存档','Saves');
       el.setAttribute('aria-pressed',String(el.dataset.scope===scope));
+      if(el.dataset.scope===scope)source.querySelector('span').textContent=el.textContent;
     }
     results();
   }
@@ -67,11 +74,11 @@ export function historySearch(weather,dialog,query,list,results){
   }
   tabs.onclick=e=>{
     if(!e.target.dataset.scope)return;
-    scope=e.target.dataset.scope;refresh();query.focus();
+    scope=e.target.dataset.scope;reveal(false);refresh();query.focus({preventScroll:true});
   };
   dialog.addEventListener('close',()=>{if(!dialog.open){epoch++;saved=[]}});
   return {
-    open(){scope='all';load()},
+    open(){scope='all';reveal(false);load()},
     get all(){return scope==='all'},
     append(key){
       const add=(row,slot)=>{

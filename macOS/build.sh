@@ -21,12 +21,16 @@ done
 iconutil -c icns "$work/Circling.iconset" -o "$res/Circling.icns"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
+if [[ "${1:-}" == "--test" ]]; then
+  "$app/Contents/MacOS/Circling" --self-test
+fi
+archive=Circling-macOS-Universal.zip
+ditto -c -k --norsrc --keepParent "$app" "$work/$archive"
+unzip -tq "$work/$archive"
 mkdir -p build
 if [[ -d build/Circling.app ]]; then
   mv build/Circling.app "$work/previous.app"
 fi
 ditto "$app" build/Circling.app
 codesign --verify --strict build/Circling.app
-if [[ "${1:-}" == "--test" ]]; then
-  build/Circling.app/Contents/MacOS/Circling --self-test
-fi
+mv "$work/$archive" "build/$archive"

@@ -87,6 +87,16 @@ export class CloudRenderer {
       if(this.pending)await new Promise(resolve=>setTimeout(resolve,16));
     }while(this.pending||this.revision!==cloudSolutionKey(this.simulation,this.layer));
   }
+  // Only the non-optical path allocates a separate image. The normal
+  // satellite bitmap is borrowed, never transferred or closed by the globe.
+  async withGlobeFrame(upload){
+    const {current,layer}=this.presentation;
+    if(layer==='cloud' && current)return upload(current);
+    const sky=this.cpuSky;
+    const image=this.worker ? await this.request({type:'globe'}) :
+      new ImageData(new Uint8ClampedArray(sky.pixels('cloud')),sky.width,sky.height);
+    try{upload(image)}finally{image.close?.()}
+  }
   async checkpoint(){
     await this.flush();
     if(!this.worker)return structuredClone(packFields(this.fallback,this.details,this.archive,this.lastCandidates));

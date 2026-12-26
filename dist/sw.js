@@ -1,11 +1,11 @@
 // Only this distribution's immutable paths are eligible. Check the live
 // server first so edits on the local development port are visible on reload.
-const cacheName = 'circling-atlas-24';
+const cacheName = 'circling-atlas-29';
 const paths = new Set([
-  "app.js", "device.js", "touch.css",
+  "app.js", "device.js", "touch.css", "instruments.css",
   "corners.js", "uikit-g2.js",
   "interaction.js","interaction.css","plate-viewer.js",
-  "studio.js", "coffee.js", "studio.css", "orbit.webp", "official-satellite.tmod",
+  "studio.js", "coffee.js", "studio.css", "orbit.js", "orbit.webp", "earth.webp", "official-satellite.tmod",
   "observation-time.js", "infrared-archive.js", "thermal-view.js",
   "field-checkpoint.js", "saves.js", "save-store.js",
   "cloud-archive.js", "mods.js", "plates.js", "loop-png.js", "plate-observer.generated.js",
@@ -21,7 +21,7 @@ const paths = new Set([
   "cloud-detail.js",
   "cloud-field.js",
   "cloud-overturning.js",
-  "cloud-sampling.js", "satellite-view.js",
+  "cloud-sampling.js", "satellite-view.js", "bitmap-alpha.js",
   "cloud-kernel.js",
   "cloud-kernel.wasm",
   "cloud-parallel.wasm", "cloud-team.js", "cloud-stripe.js", "nest-job.js",

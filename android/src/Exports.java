@@ -17,6 +17,8 @@ public final class Exports {
     private boolean pending;
     Exports(AtlasActivity owner) { this.owner = owner; }
 
+    @JavascriptInterface public void feedback(boolean hold) { owner.feedback(hold); }
+
     @JavascriptInterface public synchronized boolean begin(String title, int bytes) {
         if (file != null || title == null || !title.matches("[A-Za-z0-9_.-]{1,140}\\.(png|tmod)")
                 || bytes < 1 || bytes > 256*1024*1024) return false;

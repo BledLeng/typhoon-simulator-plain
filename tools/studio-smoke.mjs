@@ -41,11 +41,16 @@ try{
   await p.waitForSelector('#obs-hour');
   const frozen=await hours();
   const auto=await p.inputValue('#obs-wind');
+  assert.ok(await p.isHidden('#obs-wind'));
+  await click('edit-advisory');
   await p.fill('#obs-wind','133.2');
   await p.fill('#obs-pressure','908.5');
   const download=async id=>{
     assert.ok(await p.isHidden('#'+id));
     await click('studio-share');
+    await p.locator('.format').nth(id==='save-loop'?1:0).click();
+    assert.ok(await p.isHidden('#'+id));
+    await click('save-title');
     const event=p.waitForEvent('download',{timeout:45000});
     await click(id);
     const file=await event;
