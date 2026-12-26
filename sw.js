@@ -1,6 +1,6 @@
 // Only this distribution's immutable paths are eligible. Check the live
 // server first so edits on the local development port are visible on reload.
-const cacheName = 'circling-atlas-23';
+const cacheName = 'circling-atlas-24';
 const paths = new Set([
   "app.js", "device.js", "touch.css",
   "corners.js", "uikit-g2.js",
