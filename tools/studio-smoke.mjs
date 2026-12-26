@@ -44,6 +44,8 @@ try{
   await p.fill('#obs-wind','133.2');
   await p.fill('#obs-pressure','908.5');
   const download=async id=>{
+    assert.ok(await p.isHidden('#'+id));
+    await click('studio-share');
     const event=p.waitForEvent('download',{timeout:45000});
     await click(id);
     const file=await event;
@@ -103,6 +105,7 @@ try{
   await click('pause');await delay(350);const before=await hours();
   await p.setViewportSize({width:390,height:844});
   await p.click('#storm-mods button');await p.waitForSelector('#obs-rate');
+  assert.equal(await p.inputValue('#obs-rate'),'12');
   if(process.env.EXAMPLES){
     await p.waitForTimeout(430);
     await p.screenshot({path:process.env.EXAMPLES+'/mobile.jpg'});

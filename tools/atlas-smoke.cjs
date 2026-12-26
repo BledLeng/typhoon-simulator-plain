@@ -28,16 +28,20 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
     assert.equal(await page.textContent('#sim-calendar'),'1月1日 · 夏季');
     await click('reset-environment');
     await click('editor-close');
-    await click('info-toggle');
+    const eye=page.locator('#info-toggle'),eyeBox=await eye.boundingBox();
+    await page.mouse.move(eyeBox.x+18,eyeBox.y+18);await page.mouse.down();
+    const pressed=await eye.evaluate(e=>[getComputedStyle(e).filter,getComputedStyle(e).scale]);
+    assert.match(pressed[0],/brightness\(0\.76\)/);
+    assert.equal(pressed[1],'none');await page.mouse.up();
     await page.waitForSelector('.hide-info');
     assert.ok(await page.isHidden('#system-count'));
     await page.keyboard.press('h');
     assert.ok(await page.isVisible('#system-count'));
-    await click('landfall-sound');
-    assert.equal(await page.getAttribute('#landfall-sound','aria-pressed'),'false');
+    assert.equal(await page.locator('#landfall-sound,#environment-toggle,#grid-toggle,#wind-rings').count(),0);
     await click('find');
     await page.fill('#query','01W');
     await page.keyboard.press('Enter');
+    await click('expand-storm');
     await page.locator('#steer').waitFor();
     assert.equal((await data()).intervenedStorm,'');
     await click('close-panel');
@@ -63,6 +67,14 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
       const frames=Number((await data()).cloudWorkerFrames);
       await page.locator('[data-layer="'+layer+'"]').click();
       await page.waitForFunction(n=>Number(document.querySelector('#map').dataset.cloudWorkerFrames)>n,frames);
+      const units={sst:'°C',humidity:'%',temperature:'°C',pressure:'hPa',shear:'m/s',cooling:'°C',ohc:'kJ/cm²'};
+      if(units[layer]){
+        await page.waitForFunction(l=>document.querySelector('#map').dataset.renderedLayer===l,layer);
+        await page.mouse.move(710,440);
+        await page.waitForSelector('#rain-probe:visible');
+        const value=await page.innerText('#rain-probe');
+        assert.ok(value.includes(units[layer])&&!value.includes('NaN'),layer+': '+value);
+      }
       if(layer==='snow'||layer==='outbreak'){
         await page.waitForFunction(l=>document.querySelector('#map').dataset.renderedLayer===l,layer);
         assert.ok(await page.isVisible('#satellite-scale'));
@@ -84,10 +96,12 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
     await click('language-toggle');
     assert.equal(await page.textContent('#sim-calendar'),'Aug 28 · Summer');
     await page.selectOption('#time-rate','24');
-    const n = Math.floor(Number(time)/3)+1;
-    await page.locator('.hours button').nth(n).click();
+    const n=Math.floor(Number(time))+1+17/60;
+    await page.locator('#day-time').evaluate((el,n)=>{
+      el.value=n*60;el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));
+    },n);
     await click('pause');
-    await page.waitForFunction(n=>Math.abs(+document.querySelector('#map').dataset.simulationHours-3*n)<1e-5,n);
+    await page.waitForFunction(n=>Math.abs(+document.querySelector('#map').dataset.simulationHours-n)<1e-5,n);
     await page.waitForTimeout(300);
     assert.equal(await page.textContent('#actual-rate'),'Paused');
     console.log('PASS: inspect, close, steer, escape, events, '+layers.length+' layers, language, paused edits and scheduled stop');
@@ -98,6 +112,20 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
         const r=el.getBoundingClientRect(); return r.left<-.5 || r.right>innerWidth+.5 || r.bottom>innerHeight+.5 || el.scrollWidth>el.clientWidth+1;
       }).map(e=>e.id||e.className));
       assert.deepEqual(clipped,[],width+'x'+height+': '+clipped);
+      const axis=await page.locator('#day-time').boundingBox();
+      assert.ok(axis.width>115);
+      for(const fraction of [0,.5,1]){
+        await page.mouse.move(axis.x+1+(axis.width-2)*fraction,axis.y+12);
+        await page.mouse.down();
+        const delta=await page.evaluate(f=>{
+          const q=s=>document.querySelector(s).getBoundingClientRect(),track=q('.ticks'),dot=q('.ticks i');
+          return Math.hypot(dot.x+dot.width/2-track.x-track.width*f,dot.y+dot.height/2-track.y-track.height/2);
+        },fraction);
+        assert.ok(delta<2,width+' cursor offset: '+delta);
+        await page.mouse.up();
+        await click('clear-stop');
+        assert.ok(await page.isHidden('#clear-stop'));
+      }
       assert.ok(await page.evaluate(()=>document.querySelector('#sim-calendar').getBoundingClientRect().right
         <=document.querySelector('.rates').getBoundingClientRect().left), 'calendar overlaps speed at '+width);
     }
@@ -107,7 +135,7 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
     await page.reload();
     await ready();
     assert.equal((await data()).cloudKernel,'wasm-f64');
-    assert.equal(await page.getAttribute('#landfall-sound','aria-pressed'),'false');
+    assert.equal(await page.locator('#landfall-sound,#environment-toggle,#grid-toggle,#wind-rings').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS: offline reload, terrain, cloud worker and WASM');
   } finally { await browser.close(); }

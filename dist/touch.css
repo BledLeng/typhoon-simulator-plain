@@ -1,0 +1,134 @@
+/* Android reports physical insets, including side cutouts after rotation.
+   Only the map is edge-to-edge. Keep controls clear of system gestures. */
+:root[data-platform=android] {
+  --left:max(12px,calc(var(--inset-left,0px) + 6px));
+  --right:max(12px,calc(var(--inset-right,0px) + 6px));
+  --top:max(12px,calc(var(--inset-top,0px) + 8px));
+  --bottom:max(10px,calc(var(--inset-bottom,0px) + 4px));
+}
+@media (pointer:coarse) {
+  /* Keep a strip of the scrollport clear of sliders, taps and press-to-select. */
+  :root {--pan-gutter:clamp(25px,7.5vw,32px)}
+  #layer-menu,#spawn-menu {width:270px}
+  .menu-content,#matches,.environment-scroll,#storm-details,#studio .studio-body,
+  #studio.plates .studio-body,.share-menu.surface {padding-inline-end:var(--pan-gutter)}
+  .menu-content button,.share-menu button {padding-inline-end:4px}
+  .menu-content svg {flex:none}
+  .spawn-size {padding-inline-end:0}
+  .spawn-heading label {flex-wrap:wrap}
+  .spawn-heading output {white-space:nowrap}
+  .environment-scroll .setting output {white-space:nowrap}
+  #environment-editor .event-buttons button {font-weight:600}
+  #studio .plate-grid .choices button {white-space:normal;line-height:1.15}
+  #studio .plate-grid .row {flex-wrap:wrap}
+  #studio .plate-grid .transport {flex-wrap:nowrap}
+  #studio.coffee .studio-body {padding-inline:var(--pan-gutter)}
+  #clear-stop {min-height:44px}
+  #map { -webkit-touch-callout:none; }
+  #products,.map-tools .surface,.environment-launcher {padding:3px}
+  #products button,.map-tools button,.environment-launcher button,
+  #search button,#studio-close,#ranking-close,.panel-title button,
+  #studio .plate-grid .choices button,#search-scopes button,#environment-editor nav button,
+  .menu-content button,#time-rate,#environment-panel #weather-layer,#steer,#stop,
+  .photo-controls button,#environment-editor .event-buttons button {
+    min-height:44px;min-width:44px
+  }
+  .map-tools button {width:44px}
+  #layer-menu,#spawn-menu {
+    max-height:calc(100dvh - var(--top) - var(--bottom));
+    max-width:calc(100vw - var(--left) - var(--right))
+  }
+  .range-slot input[type=range],#studio .plate-grid input[type=range] {height:44px;touch-action:pan-y}
+  #spawn-menu .spawn-heading #random-radius {height:36px;min-width:50px}
+  #search {margin-top:var(--top);max-height:calc(100dvh - var(--top) - var(--bottom));overflow-y:auto}
+  #matches {max-height:min(60dvh,calc(100dvh - var(--top) - var(--bottom) - 128px))}
+  #studio {max-height:calc(100dvh - var(--top) - var(--bottom))}
+  #studio .save-form input {font-size:16px}
+  .photo-caption {max-height:calc(50% - var(--photo-height)/2 - var(--bottom) - 16px);overflow:hidden}
+  @media (max-width:760px) {
+    #studio,#studio.plates,#environment-editor {
+      padding-bottom:max(14px,var(--bottom));max-height:calc(100dvh - var(--top) - 10px)
+    }
+    #language-toggle {display:none}
+    #products #current-layer {display:block;max-width:calc(100vw - 338px)}
+    #products #layer-toggle {padding:0 9px}
+    #layer-toggle svg:first-child {display:block}
+    #layer-toggle svg:last-child {display:block}
+    .map-tools {bottom:calc(var(--bottom) + 150px)}
+    .environment-launcher {display:none}
+    #products #current-layer {width:min(8em,calc(100vw - 244px));max-width:none}
+  }
+  @media (max-width:365px) {
+    #products #current-layer,#layer-toggle svg:last-child {display:none}
+  }
+  @media (max-height:660px) {
+    .map-tools {bottom:auto;max-height:calc(100dvh - var(--top) - var(--bottom) - 148px)}
+    #search input {min-height:44px}
+  }
+  @media (max-height:600px) and (min-width:560px) {
+    .map-tools {align-items:flex-end;gap:8px;max-height:calc(100dvh - var(--top) - var(--bottom) - 132px)}
+    .map-tools .surface {display:flex}
+  }
+  @media (min-width:761px) and (max-height:660px){
+    #products {left:calc(var(--left) + 119px);translate:none}
+    #products [data-product] span,#products .active #more-title {display:none}
+    #environment-editor {top:var(--top);max-height:calc(100dvh - var(--top) - var(--bottom));z-index:6}
+    .map-shell:has(#environment-panel:not([hidden]),#environment-editor:not([hidden])) .map-tools {visibility:hidden}
+  }
+}
+
+/* Touch-only motion. No animated filters or map snapshots. Leave translate
+   to the drag gesture; let the bottom sheet finish from its release point. */
+@media (pointer:coarse) and (prefers-reduced-motion:no-preference) {
+  @keyframes touch-rise {from {transform:translateY(12px);opacity:0}}
+  @keyframes touch-item {from {transform:translateY(5px);opacity:.2}}
+  @keyframes touch-icon {from {transform:scale(.72);opacity:.4}}
+  @keyframes touch-menu {from {transform:scale(.969);opacity:0}}
+  #home[open] .home-main {animation:touch-rise .32s var(--settle)}
+  #home[open] .home-actions {animation:touch-rise .29s .04s var(--settle) backwards}
+  body:not(:has(#home[open])) .simulation-clock,
+  #satellite-scale:not([hidden]),#steering:not([hidden]) {animation:touch-rise .25s var(--settle)}
+  #notification:not([hidden]),#scrub-label:not([hidden]),
+  #storm-details:not([hidden]),.environment-scroll [role=tabpanel]:not([hidden]) {
+    animation:touch-item .19s var(--settle)
+  }
+  #pause svg,#products [aria-pressed=true] svg,.map-tools [aria-pressed=true] svg {
+    animation:touch-icon .25s var(--snap)
+  }
+  #layer-toggle svg:last-child,#expand-storm svg {transition:transform .22s var(--settle)}
+  #layer-toggle[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
+  .segmented:not(.relayout) > .segment-fill {transition:transform .26s var(--snap),width .22s var(--settle)}
+  #layer-menu:not([hidden]),#spawn-menu:not([hidden]),.share-menu:popover-open {
+    animation:touch-menu .17s var(--settle)
+  }
+  #studio,#environment-editor,#environment-panel,#search,#ranking-panel {
+    --rest:0 18px;
+    transition:opacity .14s ease-in, translate .17s ease-in;
+    transition-property:opacity,translate,display,overlay;
+    transition-duration:.14s,.17s,.17s,.17s;
+    transition-behavior:allow-discrete;
+  }
+  #ranking-panel {--rest:0 0}
+  #environment-panel,#search {--rest:0 -14px}
+  @media (max-width:760px) {
+    #studio,#environment-editor {--rest:0 100%}
+  }
+  #studio:not([open]),#environment-editor[hidden],#environment-panel[hidden],
+  #search:not([open]),#ranking-panel:not([open]) {
+    pointer-events:none;opacity:0;translate:var(--rest)
+  }
+  #studio[open],#environment-editor:not([hidden]),#environment-panel:not([hidden]),
+  #search[open],#ranking-panel[open] {
+    opacity:1;translate:0 0;transition-duration:.16s,.295s,0s,0s;
+    transition-timing-function:var(--settle);
+    @starting-style {opacity:0;translate:var(--rest)}
+  }
+  #studio.pulling,#environment-editor.pulling {transition:none}
+  #studio::backdrop,#search::backdrop,#ranking-panel::backdrop {
+    transition:opacity .16s,display .17s allow-discrete,overlay .17s allow-discrete;
+  }
+  :is(#studio,#search,#ranking-panel):not([open])::backdrop {opacity:0;pointer-events:none}
+  @starting-style {
+    :is(#studio,#search,#ranking-panel)[open]::backdrop {opacity:0}
+  }
+}

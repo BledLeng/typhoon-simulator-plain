@@ -80,6 +80,7 @@ export function historySearch(weather,dialog,query,list,results){
         const text=source+' · '+stamp(start)+' – '+stamp(end)+' · '+(reason?t(reason):say('存档时活动','Active at save'));
         if(!norm([title,row.invest,text,wind+' kt'].join(' ')).includes(norm(key)))return;
         const el=document.createElement('button'),name=document.createElement('span'),sub=document.createElement('small');
+        el.dataset.result=`past:${slot?.id||'run'}:${id}`;
         el.className='history-result';name.textContent=title;sub.textContent=text;
         name.append(sub);el.append(name,wind+' kt');
         el.onclick=()=>{dialog.close();weather.studio.openTrack(id,slot)};

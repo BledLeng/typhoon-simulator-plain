@@ -2,6 +2,11 @@
 // lozenge travels: hit bounds and text never move with the animation.
 export function segments(bar,selector,signal){
   const items=[...bar.querySelectorAll('button')];
+  // Give the moving surface a measurable box throughout width transitions.
+  const fill=document.createElement('span');
+  fill.className='segment-fill';
+  fill.setAttribute('aria-hidden','true');
+  bar.append(fill);
   const selected=()=>items.find(b=>b.matches(selector));
   let drag=null;
   function position(b=selected()){
@@ -25,7 +30,7 @@ export function segments(bar,selector,signal){
   ro.observe(bar);for(const b of items)ro.observe(b);
   const mo=new MutationObserver(records=>{if(records.some(r=>r.target!==bar))refresh()});
   mo.observe(bar,{subtree:true,attributes:true,attributeFilter:['aria-pressed','aria-selected','class']});
-  signal?.addEventListener('abort',()=>{ro.disconnect();mo.disconnect()},{once:true});
+  signal?.addEventListener('abort',()=>{ro.disconnect();mo.disconnect();fill.remove()},{once:true});
   // Horizontal slide commits once, on release. Moving off the control
   // cancels. Vertical movement stays available to the parent scroller.
   bar.addEventListener('pointerdown',e=>{
@@ -60,9 +65,18 @@ export function segments(bar,selector,signal){
 export function sliders(root,signal){
   const update=el=>{
     if(!el.matches?.('input[type=range]'))return;
+    // WebKit nests the thumb inside its track. Paint only the track
+    // independently so a 6px clip cannot cut off the native thumb.
+    let slot=el.parentElement;
+    if(!slot.classList.contains('range-slot')){
+      slot=document.createElement('span');
+      slot.className='range-slot';
+      el.before(slot);
+      slot.append(el);
+    }
     const lo=Number(el.min)||0,span=Number(el.max||100)-lo;
     const t=span>0?(el.valueAsNumber-lo)/span:0;
-    el.style.setProperty('--fill',Math.min(100,Math.max(0,t*100))+'%');
+    slot.style.setProperty('--fill',Math.min(100,Math.max(0,t*100))+'%');
   };
   const sync=()=>root.querySelectorAll('input[type=range]').forEach(update);
   root.addEventListener('input',e=>update(e.target),{signal});

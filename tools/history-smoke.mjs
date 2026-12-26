@@ -39,6 +39,8 @@ try{
    assert.equal(await p.inputValue('#obs-time'),'0');
    await p.locator('.choices button').nth(1).click();
    const result=p.waitForEvent('download');
+   assert.ok(await p.isHidden('#save-image'));
+   await p.click('#studio-share');
    await p.click('#save-image');
    const file=await result;
    assert.match(file.suggestedFilename(),/ir-ott.*png$/);

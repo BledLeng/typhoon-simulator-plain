@@ -29,23 +29,16 @@ export class EnvironmentEditor {
     const tabs = [...el.querySelectorAll('[role=tab]')];
     const scroll=el.querySelector('.environment-scroll');
     const offsets=tabs.map(()=>0);
-    const reduce=matchMedia('(prefers-reduced-motion:reduce)');
-    let current=-1,reveal;
+    let current=-1;
     const select = index => {
       if(current===index)return;
       if(current>=0)offsets[current]=scroll.scrollTop;
-      reveal?.cancel();
       tabs.forEach((tab,i) => {
         tab.setAttribute('aria-selected', String(i === index)); tab.tabIndex = i === index ? 0 : -1;
         document.getElementById(tab.getAttribute('aria-controls')).hidden = i !== index;
       });
       el.querySelector('#genesis-note').hidden=index!==0;
       scroll.scrollTop=offsets[index];
-      if(!reduce.matches&&current>=0){
-        const page=el.querySelector('#env-page-'+index);
-        reveal=page.animate([{transform:'translateX('+Math.sign(index-current)*12+'px)',opacity:.25},
-          {transform:'none',opacity:1}],{duration:245,easing:'cubic-bezier(.18,.84,.22,1)'});
-      }
       current=index;
     };
     tabs.forEach((tab,i) => {

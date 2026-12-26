@@ -12,6 +12,24 @@ try{
   const click=s=>p.locator(s).click();
   const still=async name=>{
     await p.waitForTimeout(470);
+    const gaps=await p.evaluate(()=>{
+      const missing=[];
+      for(const el of document.body.querySelectorAll('*')){
+        if(el.closest('details:not([open])')||!el.offsetWidth||!el.offsetHeight)continue;
+        const s=getComputedStyle(el);
+        if(!parseFloat(s.borderTopLeftRadius))continue;
+        const path=s.clipPath.startsWith('path(');
+        // A shaped border alone leaves a rectangular backdrop in Chromium.
+        if(!path&&(s.backdropFilter!=='none'||!s.getPropertyValue('border-shape').includes('path(')))
+          missing.push(el.id||el.className||el.tagName);
+      }
+      for(const slot of document.querySelectorAll('.range-slot,.ticks')){
+        if(slot.offsetWidth&&!getComputedStyle(slot,'::before').clipPath.startsWith('path('))
+          missing.push(slot.className+'::before');
+      }
+      return missing;
+    });
+    assert.deepEqual(gaps,[],name+': missing UIKit contour: '+gaps.join(', '));
     if(process.env.EXAMPLES)await p.screenshot({path:process.env.EXAMPLES+'/'+name+'.png'});
   };
   const drag=async(s,dx,dy)=>{
@@ -49,11 +67,21 @@ try{
   await click('#editor-close');
   await click('#find');await p.fill('#query','01W');
   for(const key of ['ArrowDown','ArrowUp','Enter'])await p.keyboard.press(key);
-  await p.waitForSelector('#storm-mods button');await still('inspect');
+  await p.waitForSelector('#storm-mods button').catch(async error=>{
+    console.error('Storm inspector',errors,await p.evaluate(()=>({
+      search:document.querySelector('#search').open,query:document.querySelector('#query').value,
+      result:document.querySelector('#matches').textContent.slice(0,100),
+      active:document.activeElement.id,system:document.querySelector('#map').dataset.selectedStorm,
+      panel:document.querySelector('#environment-panel').hidden
+    })));
+    throw error;
+  });await still('inspect');
   assert.equal(await p.locator('#system-metrics b').count(),3);
+  await click('#expand-storm');
   await click('#wind-group summary');
   await p.waitForFunction(()=>document.querySelector('#wind-radii').textContent.includes('13.9'));
   assert.equal(await p.locator('#wind-quadrants td').count(),12);
+  await still('wind-quadrants');
   await click('#wind-group summary');
   await click('#atmosphere-group summary');
   await p.waitForSelector('#environment-detail dd');
@@ -62,6 +90,8 @@ try{
   await click('.choices button:first-child');await still('desktop-plate');
   for(const [width,height] of [[390,844],[320,640],[760,390]]){
     await p.setViewportSize({width,height});await still('sheet-'+width);
+    assert.ok(await p.isHidden('#save-loop'));
+    await click('#studio-share');await still('share-'+width);
     const rect=await p.evaluate(()=>{
       const d=document.querySelector('#studio'),b=d.getBoundingClientRect();
       const y=document.querySelector('#save-loop').getBoundingClientRect().bottom;
@@ -69,7 +99,9 @@ try{
     });
     console.log('Layout',width,rect);
     assert.ok(rect[0]===0&&rect[1]>=0&&rect[2]<=height+1&&rect[3]<2);
-    assert.ok(rect[4]<=height);
+    assert.ok(rect[4]>0&&rect[4]<=height);
+    await p.keyboard.press('Escape');
+    assert.ok(await p.isVisible('#studio'));
   }
   await p.setViewportSize({width:390,height:844});await p.waitForTimeout(370);
   await p.fill('#obs-wind','129.3');
@@ -116,7 +148,9 @@ try{
   assert.ok(await p.locator('#studio[open]').count());
   await p.waitForTimeout(360);await drag('#studio header',0,156);
   await p.waitForSelector('#studio[open]',{state:'detached'});
-  await still('mobile-inspect');await drag('#environment-panel .panel-title',0,146);
+  await click('#expand-storm');await still('mobile-inspect');
+  assert.ok((await p.locator('#environment-panel').boundingBox()).y<100);
+  await click('#close-panel');
   assert.ok(await p.locator('#environment-panel[hidden]').count());
   await p.emulateMedia({reducedMotion:'reduce',colorScheme:'dark'});
   await click('#environment-edit-toggle');await still('mobile-settings');

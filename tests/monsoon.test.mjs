@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 import { Simulation, sampleEnvironment, environment } from '../dist/simulation.js';
 import { MoistAtmosphere } from '../dist/cloud-field.js';
 import { loadCloudKernel } from '../dist/cloud-kernel.js';
-import { impactSamples } from '../dist/landfall-sound.js';
 import { flaq_shallowTarget } from '../dist/marine.generated.js';
 
 test('western Pacific shear, seasonal break, active surge, and no forcing when disabled',()=>{
@@ -45,7 +44,7 @@ test('anvil export moves across the dateline, decays, and cannot come from wind 
   assert.ok(mass()>0 && mass()<first);
 });
 
-test('landfall requires a qualified crossing and the impact is finite and tapered',()=>{
+test('landfall requires a qualified crossing and records subsequent crossings',()=>{
   const sim=new Simulation(17);
   const storm=sim.add('disturbance',128,16,{wind:40});
   const cross=(lon,onLand,hours)=>{storm.lon=lon; sim.detectLandfall(storm,onLand,hours);};
@@ -55,12 +54,6 @@ test('landfall requires a qualified crossing and the impact is finite and tapere
   assert.equal(sim.landfalls.length,1);
   cross(127,false,3); cross(126.8,true,.5);
   assert.equal(sim.landfalls.length,2);
-  for(const rate of [44100,48000]){
-    const wave=impactSamples(rate,40);
-    assert.equal(wave[0],0);
-    assert.ok(Math.abs(wave.at(-1))<.0001);
-    assert.ok(wave.every(x=>Math.abs(x)<1) && wave.some(x=>x>.12));
-  }
 });
 
 test('bundled WASM matches JS including marine condensation and ice',async()=>{

@@ -1,10 +1,11 @@
 // Only this distribution's immutable paths are eligible. Check the live
 // server first so edits on the local development port are visible on reload.
-const cacheName = 'circling-atlas-15';
+const cacheName = 'circling-atlas-23';
 const paths = new Set([
-  "app.js",
+  "app.js", "device.js", "touch.css",
+  "corners.js", "uikit-g2.js",
   "interaction.js","interaction.css","plate-viewer.js",
-  "studio.js", "studio.css", "orbit.webp", "official-satellite.tmod",
+  "studio.js", "coffee.js", "studio.css", "orbit.webp", "official-satellite.tmod",
   "observation-time.js", "infrared-archive.js", "thermal-view.js",
   "field-checkpoint.js", "saves.js", "save-store.js",
   "cloud-archive.js", "mods.js", "plates.js", "loop-png.js", "plate-observer.generated.js",
@@ -53,7 +54,6 @@ const paths = new Set([
   "inflow.js",
   "intensity.js",
   "land-index.js",
-  "landfall-sound.js",
   "map-cartography.js",
   "map-math.js",
   "map-texture.js",
@@ -101,7 +101,7 @@ self.addEventListener('activate', e=>e.waitUntil((async()=>{
   const revision=Number(cacheName.split('-').at(-1));
   await Promise.all((await caches.keys()).filter(key=>{
     const match=/^circling-atlas-(\d+)$/.exec(key);
-    return match&&Number(match[1])<revision;
+    return key==='circling-atlas-21b' || (match && Number(match[1])<revision);
   }).map(key=>caches.delete(key)));
   await self.clients.claim();
 })()));

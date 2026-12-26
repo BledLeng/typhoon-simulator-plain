@@ -1,0 +1,11 @@
+{
+  "format": "circling.tmod",
+  "version": 1,
+  "id": "example.wide-ir",
+  "name": "广角双红外",
+  "nameEn": "Wide infrared",
+  "engine": "satellite",
+  "products": ["ir-ott", "ir-rbtop"],
+  "fps": 6,
+  "extent": 1.25
+}

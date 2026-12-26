@@ -38,7 +38,7 @@ struct CirclingApp: App {
                     Button("Environment…") { session.click("environment-edit-toggle") }.keyboardShortcut("e")
                     Divider()
                     Button("Map Layers…") { session.click("layer-toggle") }.keyboardShortcut("l")
-                    Button("Show / Hide Wind Radii") { session.click("wind-rings") }.keyboardShortcut("r", modifiers:[.command,.shift])
+                    Button("Show / Hide Map Information and Wind Radii") { session.click("info-toggle") }.keyboardShortcut("r", modifiers:[.command,.shift])
                 }.disabled(!session.ready || !session.commands.contains("map"))
                 Group {
                     Divider()
@@ -133,10 +133,8 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                     case .success(let url):
                         self.base = url
                         let language = UserDefaults.standard.string(forKey:"language") ?? "en"
-                        let sound = UserDefaults.standard.string(forKey:"landfallSound") ?? "on"
                         self.web.load(URLRequest(url:url.appending(queryItems:[
-                            URLQueryItem(name:"lang",value:language),
-                            URLQueryItem(name:"sound",value:sound)
+                            URLQueryItem(name:"lang",value:language)
                         ])))
                     case .failure(let failure): self.fail(failure.localizedDescription)
                     }
@@ -187,9 +185,6 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             UserDefaults.standard.set(Data(mods.utf8),forKey:"circlingMods")
         } else if let lang = message.body as? String, ["zh","en"].contains(lang) {
             UserDefaults.standard.set(lang,forKey:"language")
-        } else if let change = message.body as? [String:String],
-                  let value = change["landfallSound"], ["on","off"].contains(value) {
-            UserDefaults.standard.set(value,forKey:"landfallSound")
         }
     }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,

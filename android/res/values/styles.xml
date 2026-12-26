@@ -1,0 +1,9 @@
+<resources>
+    <style name="Circling" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#050C16</item>
+        <item name="android:colorAccent">#2381F2</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

@@ -3,7 +3,7 @@ import {visibleSystem, systemLabel, toKnots} from './simulation.js?v=eye-42';
 import {trackLabel} from './storm-identifiers.js';
 import {TIME_RATES} from './weather-options.js?v=eyewall-45';
 import {formatCoordinate} from './map-math.js';
-import {segments,dragSheet,sliders} from './interaction.js';
+import {segments,sliders} from './interaction.js';
 import {historySearch} from './storm-history.js';
 
 const $ = selector => document.querySelector(selector);
@@ -17,40 +17,69 @@ const places = [
 
 export function bindAtlas(weather, labels, fly) {
   const dialog = $('#search'), query = $('#query'), list = $('#matches');
-  const speed = $('#time-rate'), cursor = $('.ticks i');
+  const speed = $('#time-rate'), cursor = $('#day-time');
   const products = [...document.querySelectorAll('[data-product]')];
   segments($('#products'),'[aria-pressed=true],.active');
   sliders($('#spawn-menu'));
-  dragSheet(weather.panel,weather.panel.querySelector('.panel-title'),()=>weather.showPanel(false));
   let nextStop = null, chosenHour = null;
   $('#find kbd').textContent = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   for (const rate of TIME_RATES) speed.add(new Option(rate+' h/s', rate));
   speed.onchange = () => { weather.rate = Number(speed.value); weather.invalidate(); };
-  const hours = [0,3,6,9,12,15,18,21,24].map(h => {
-    const button = document.createElement('button');
-    button.textContent = String(h).padStart(2,'0');
-    button.onclick = () => {
-      const now = weather.sim.hours;
-      const target = Math.floor(now/24)*24+h;
-      const stop = target <= now + .00001 ? target+24 : target;
-      nextStop = nextStop === stop ? null : stop;
-      chosenHour = nextStop === null ? null : h;
-      weather.updateUI();
-      if (nextStop !== null) weather.notify(say('定时暂停：','Pause at ')+stamp(stop)
-        + (weather.paused ? say(' · 播放后生效',' · on resume') : ''));
-    };
-    $('.hours').append(button);
-    return button;
-  });
-  const stamp = time => say('第 '+(Math.floor(time/24)+1)+' 天','Day '+(Math.floor(time/24)+1))
-    +' · '+String(time%24).padStart(2,'0')+':00';
+  const axis=$('.timeline'), target=$('.ticks .target'), hint=$('#scrub-label'), clear=$('#clear-stop');
+  const pad=n=>String(n).padStart(2,'0');
+  const hhmm=m=>pad(Math.floor(m/60))+':'+pad(m%60);
+  const stamp=h=>say('第 '+(Math.floor(h/24)+1)+' 天','Day '+(Math.floor(h/24)+1))+' · '+hhmm(Math.round(h*60)%1440);
+  for(let i=0;i<=24;i+=3){
+    const tick=document.createElement('span');
+    tick.textContent=pad(i);$('.hours').append(tick);
+  }
+  // Drag the pause point continuously; do not fast-forward or rewind the solver.
+  let preview=null;
+  const position=m=>{
+    axis.style.setProperty('--progress',m/14.4+'%');
+    cursor.setAttribute('aria-valuetext',hhmm(Math.round(m)));
+  };
+  const cancel=()=>{
+    preview=null;hint.hidden=true;weather.updateUI();
+  };
+  const commit=()=>{
+    const minute=Math.round(cursor.valueAsNumber);
+    const now=weather.sim.hours;
+    chosenHour=minute/60;
+    nextStop=Math.floor(now/24)*24+chosenHour;
+    if(nextStop<=now+1e-8)nextStop+=24;
+    cancel();
+    weather.notify(say('定时暂停：','Pause at ')+stamp(nextStop)
+      +(weather.paused?say(' · 播放后生效',' · on resume'):''));
+  };
+  cursor.oninput=()=>{
+    preview=cursor.valueAsNumber;
+    position(preview);hint.hidden=false;clear.hidden=true;
+    hint.textContent=hhmm(Math.round(preview));
+  };
+  cursor.onchange=commit;
+  cursor.onpointercancel=cancel;
+  cursor.onblur=()=>{if(preview!==null)cancel()};
+  cursor.onkeydown=e=>{
+    const step=e.shiftKey?60:1;
+    const m=Math.round((target.hidden?cursor.valueAsNumber:chosenHour*60));
+    const v={ArrowLeft:m-step,ArrowDown:m-step,ArrowRight:m+step,ArrowUp:m+step,
+      PageUp:m+60,PageDown:m-60,Home:0,End:1440}[e.key];
+    if(v==null)return;
+    e.preventDefault();cursor.value=v;commit();
+  };
+  clear.onclick=()=>{nextStop=chosenHour=null;cancel();cursor.focus({preventScroll:true})};
 
   const results = () => {
     const key = query.value.trim().toLowerCase();
+    // Loading the save index can finish between two arrow keys. Preserve the
+    // focused result when that asynchronous refresh replaces the button.
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.result : null;
     list.replaceChildren();
     const row = (title, detail, lon, lat, storm) => {
       const item = document.createElement('button'), meta = document.createElement('small');
       meta.textContent = detail;
+      item.dataset.result=storm?`storm:${storm.id}`:`place:${lon}:${lat}`;
       item.append(title,meta);
       item.onclick = () => {
         dialog.close();
@@ -75,7 +104,10 @@ export function bindAtlas(weather, labels, fly) {
       if ((zh+en).toLowerCase().replaceAll(' ','').includes(key.replaceAll(' ',''))) row(say(zh,en),formatCoordinate(x,y),x,y);
     }
     if (!list.children.length) list.textContent = say('找不到结果，可输入纬度, 经度','No matches. Try latitude, longitude.');
-    list.scrollTop = 0;
+    if(focused){
+      const target=Array.from(list.children).find(el=>el.dataset.result===focused);
+      (target||query).focus({preventScroll:true});
+    }else list.scrollTop = 0;
   };
   const history=historySearch(weather,dialog,query,list,results);
   query.oninput = results;
@@ -109,7 +141,7 @@ export function bindAtlas(weather, labels, fly) {
   $('#stop').onclick = () => weather.release();
   return {
     schedule:()=>({nextStop,chosenHour}),
-    restore(schedule){({nextStop,chosenHour}=schedule)},
+    restore(schedule){({nextStop,chosenHour}=schedule);preview=null;hint.hidden=true},
     localize() {
       for (const node of document.querySelectorAll('[data-cn]')) {
         const attr = node.hasAttribute('aria-label');
@@ -121,6 +153,7 @@ export function bindAtlas(weather, labels, fly) {
           node.parentElement.setAttribute('aria-label',text);
         }
       }
+      hint.dataset.prefix=clear.dataset.prefix=say('定时暂停','Pause at');
       window.webkit?.messageHandlers?.circling?.postMessage(say('zh','en'));
       query.placeholder = say('名称、编号、存档、地点或坐标','Storm, ID, save, place or coordinates');
       query.setAttribute('aria-label',query.placeholder);
@@ -139,20 +172,20 @@ export function bindAtlas(weather, labels, fly) {
     limit(hours, advance) { return nextStop === null ? advance : Math.min(advance,nextStop-hours); },
     reached(now) {
       if (nextStop===null || now < nextStop-1e-8) return false;
-      nextStop = null;
+      nextStop = chosenHour = null;
       return true;
     },
     render(now) {
-      cursor.parentElement.style.setProperty('--progress', (now%24/24*100)+'%');
-      for (let i=0;i<hours.length;i++) {
-        const active = nextStop!==null && i*3===chosenHour;
-        const hint = active ? stamp(nextStop)+say(' · 取消',' · Cancel') :
-          say('到该时刻自动暂停，再点取消','Pause at next occurrence; click again to cancel');
-        if (hours[i].title !== hint) {
-          hours[i].title = hint;
-          hours[i].setAttribute('aria-label',hours[i].textContent+':00 · '+hint);
-          hours[i].setAttribute('aria-pressed',String(active));
-        }
+      if(preview===null){
+        cursor.value=(now%24)*60;
+        position(cursor.valueAsNumber);
+      }
+      target.hidden=nextStop===null;
+      clear.hidden=target.hidden||preview!==null;
+      if(!target.hidden){
+        axis.style.setProperty('--target',chosenHour/24*100+'%');
+        clear.textContent=hhmm(Math.round(chosenHour*60))+' ×';
+        clear.title=stamp(nextStop)+say(' · 取消',' · Cancel');
       }
     }
   };

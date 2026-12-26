@@ -3,6 +3,38 @@ import assert from 'node:assert/strict';
 import {cloudDepth,overturn} from '../dist/cloud-overturning.js';
 import {visibleOpacity} from '../dist/cloud-shadow.js';
 import {UpperCloud} from '../dist/upper-cloud.js';
+import {CpuWorldObserver} from '../dist/world-cloud-reference.js';
+import {cloudTopTemperature} from '../dist/cloud-thermodynamics.js';
+
+test('a covered 71 kt vortex does not acquire a second circulation or a hollow heat source',()=>{
+  const w=33,m=16,n=w*w,field=v=>new Float32Array(n).fill(v);
+  const observer=Object.create(CpuWorldObserver.prototype);
+  Object.assign(observer,{width:w,height:w,factor:1,forcing:[field(0),field(0),field(0),field(0)],
+    view:{eyeWater:field(0),kmx:field(10),kmy:field(10)},column:field(1.5),
+    windX:field(-15),windY:field(8),surface:field(30)});
+  const center=m*w+m,rim=center+6,s={kind:'disturbance',radius:400,coreRadius:60,
+    wind:71*1.852/3.6,organization:.8,lat:15,eye:0};
+  const f={point:()=>({x:m,y:m}),sample:(a,x,y)=>a[y*w+x],
+    vapor:field(24),temperature:field(27),convection:field(.12)};
+  observer.windY[rim]+=s.wind*3.6;
+  observer.windY[center-6]-=s.wind*3.6;
+  const [u,v,lift,sink]=observer.forcing;
+  observer.sources(f,[s]);
+  assert.ok(Math.abs(u[rim])+Math.abs(v[rim])<.001);
+  assert.ok(lift[center]>lift[rim]&&lift[rim]>0);
+  assert.equal(sink[center],0);
+  s.eye=.8;
+  observer.sources(f,[s]);
+  assert.ok(lift[rim]>lift[center]&&sink[center]>0);
+  f.convection.fill(0);s.eye=0;
+  observer.sources(f,[s]);
+  assert.equal(lift[rim],0);
+});
+
+test('opaque anvils near the cold point need an exceptional updraft to overshoot',()=>{
+  const top=(a,w=4)=>cloudTopTemperature(w,a,17,28,30);
+  assert.ok(top(.9)>=-82&&top(.985)<-90&&top(.985,.2)>-82);
+});
 
 test('warm precipitation does not generate a false ice canopy; dense ice settles faster',()=>{
   const col=v=>new Float32Array(4).fill(v);

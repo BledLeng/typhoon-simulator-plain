@@ -50,6 +50,17 @@ function snapshot(f,s,nest,hour,observer,queue,profiles,channels){
 const size=frame=>frame.sky.byteLength+(frame.mesh?.data.byteLength||0)+(frame.ir?.samples.byteLength||0)
   +(frame.ir?.light?.byteLength||0)+(frame.ir?.aux?.pixels.byteLength||0)
   +(frame.ir?.profiles?.length||0)*64*64*4;
+// Wall time, not model hours: even at 24 h/s there is time to open history.
+export const REPLAY_WINDOW = 10*60*1000;
+const retiredBudget = 96*1024*1024;
+function summarize(entry){
+  const f=entry.frames;
+  const keep=new Set([f.reduce((a,b)=>b.storm.wind>a.storm.wind?b:a)]);
+  for(let i=0;i<=6;i++)keep.add(f[Math.round(i*(f.length-1)/6)]);
+  entry.frames=f.filter(frame=>keep.has(frame));
+  entry.bytes=entry.frames.reduce((sum,frame)=>sum+size(frame),0);
+  delete entry.expires;
+}
 export class CloudArchive{
   entries=new Map();
   pending=[];
@@ -83,36 +94,44 @@ export class CloudArchive{
       }
     }
   }
-  retire(systems){
-    let total=0;
+  retire(systems,now=Date.now()){
     for(const [id,e] of this.entries){
-      if(!e.retired&&!systems.some(s=>s.id===id)){
-        const frames=e.frames;
-        if(!frames.length){this.entries.delete(id);continue}
-        // Preserve whole observations, not today's weather at a past location.
-        const keep=new Set([frames.reduce((a,b)=>b.storm.wind>a.storm.wind?b:a)]);
-        for(let i=0;i<=6;i++)keep.add(frames[Math.round(i*(frames.length-1)/6)]);
-        e.frames=frames.filter(f=>keep.has(f));e.retired=true;
-        e.bytes=e.frames.reduce((sum,f)=>sum+size(f),0);
-        e.end=e.frames.at(-1).hour;
-      }
-      if(e.retired)total+=e.bytes;
+      if(e.retired||systems.some(s=>s.id===id))continue;
+      if(!e.frames.length){this.entries.delete(id);continue}
+      e.retired=true;
+      e.end=e.frames.at(-1).hour;
+      e.bytes=e.frames.reduce((sum,f)=>sum+size(f),0);
+      e.expires=now+REPLAY_WINDOW;
     }
-    const cap=48*1024*1024;
-    if(total<=cap)return;
+    this.trim(now);
+  }
+  trim(now=Date.now()){
+    let total=0;
+    for(const e of this.entries.values()){
+      if(!e.retired)continue;
+      if(e.expires<=now)summarize(e);
+      total+=e.bytes;
+    }
+    if(total<=retiredBudget)return;
+    // Under pressure thin older replays first, before dropping even a peak.
     const oldest=[...this.entries].filter(([,e])=>e.retired).sort((a,b)=>a[1].end-b[1].end);
+    for(const [,e] of oldest){
+      if(!e.expires)continue;
+      total-=e.bytes;summarize(e);total+=e.bytes;
+      if(total<=retiredBudget)return;
+    }
     for(const [,e] of oldest){
       const peak=e.frames.reduce((a,b)=>b.storm.wind>a.storm.wind?b:a);
       total-=e.bytes-size(peak);e.frames=[peak];e.bytes=size(peak);
-      if(total<=cap)return;
+      if(total<=retiredBudget)return;
     }
     for(const [id,e] of oldest){
       this.entries.delete(id);total-=e.bytes;
-      if(total<=cap)break;
+      if(total<=retiredBudget)break;
     }
   }
   past(id){
-    this.finish();
+    this.finish();this.trim();
     return this.entries.get(id)?.frames.slice()||[];
   }
   read(field,details,system,hour,observer){

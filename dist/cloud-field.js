@@ -843,7 +843,14 @@ export class MoistAtmosphere {
     }
     return found;
   }
-  pixels(layer = 'cloud', blend = 1, previous = this.next[1]) {
+  // Copy only the displayed field, before colour clipping, to tenths of a unit.
+  // The pointer then samples the presented solve without querying the worker.
+  scalarProbe(layer) {
+    if(!['sst','ohc','cooling','temperature','humidity','pressure','shear'].includes(layer))return null;
+    return {width:this.width,height:this.height,top:this.top,span:this.bottom-this.top,
+      data:new Int16Array(this.n)};
+  }
+  pixels(layer = 'cloud', blend = 1, previous = this.next[1], probe = null) {
     if(layer==='snow'||layer==='outbreak')return winterPixels(this,layer);
     if(layer==='precipitation')return precipitationPixels(this,precipitationField(this));
     if (layer !== 'cloud' && isCloudProduct(layer)) return cloudProductPixels(this, layer);
@@ -896,6 +903,7 @@ export class MoistAtmosphere {
           ? this.vapor[i] / saturation(this.temperature[i]) * 100 : layer === 'cooling' ? this.seaCooling[i]
           : layer === 'sst' ? this.envFields.sst[i] - this.seaCooling[i]
           : layer === 'ohc' ? Math.max(0, this.envFields.ohc[i] - .409 * this.seaCooling[i] * this.envFields.depth26[i] * .5) : this.envFields[layer][i];
+        if(probe)probe.data[i]=Math.round(value*10);
         const a = clamp((value - minimum) / (maximum - minimum), 0, 1);
         pixels[k] = 40 + a * 210; pixels[k + 1] = 80 + Math.sin(a * Math.PI) * 140;
         pixels[k + 2] = 235 - a * 200; pixels[k + 3] = 165;

@@ -6,6 +6,19 @@ import {environment} from '../dist/simulation.js';
 import {CloudRenderer} from '../dist/cloud-renderer.js';
 import {CloudPresentation} from '../dist/cloud-presentation.js';
 
+test('fast forward and pause keep wind, pressure and rings on the displayed IR exposure',()=>{
+  const a={id:1,lat:10,lon:179,wind:33,pressure:981,speed:10,windEnvelope:[[120]]};
+  const b={...a,lon:-179,wind:37,pressure:975,windEnvelope:[[144]]};
+  const pending={...b,wind:41,pressure:968,windEnvelope:[[183]]};
+  const presentation={fromStorms:new Map([[1,a]]),storms:new Map([[1,b]]),alpha:.5};
+  const view={showWindRings:true,presentation};
+  const show=()=>CloudRenderer.prototype.displayed.call(view,pending);
+  assert.deepEqual(show(),{...a,lon:180,wind:35,pressure:978,windEnvelope:[[132]]});
+  presentation.alpha=1;view.paused=true;
+  assert.deepEqual(show(),b);
+  assert.equal(pending.wind,41);
+});
+
 test('startup and layer repaints do not throttle subsequent physics steps',()=>{
   let mean=cloudStepCost(undefined,1250,undefined,0);
   assert.equal(mean,0);

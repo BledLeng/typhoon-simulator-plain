@@ -104,7 +104,7 @@ try{
       for(const [i,key] of ['water','ott','rb'].entries()){
         await page.locator('.choices button').nth(i).click();
         const file=page.waitForEvent('download');
-        await page.click('#save-image');
+        await page.click('#studio-share');await page.click('#save-image');
         await (await file).saveAs(process.env.SERIES+'-'+key+'.png');
       }
     }

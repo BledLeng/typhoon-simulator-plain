@@ -1,4 +1,6 @@
 import {say,language} from './i18n.js';
+import {android,exportDocument} from './device.js';
+import {showSupport} from './coffee.js';
 import {Mods,parseMod,modes,rates} from './mods.js';
 import {png,loopPNG} from './loop-png.js';
 import {observationTimeline} from './observation-time.js';
@@ -17,10 +19,12 @@ const display=mod=>say(mod.name,mod.nameEn||mod.name);
 const msg=text=>{(sheet.open?studioNote:home.querySelector('output')).textContent=text};
 const btn=(text,fn,cls='')=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn,className:cls});
 function save(blob,name){
+  if(android)return exportDocument(blob,name).catch(()=>msg(say('无法保存，请稍后重试。','Could not save. Try again.')));
   const link=Object.assign(document.createElement('a'),{download:name,href:URL.createObjectURL(blob)});
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
 function showSheet(name,cls=''){
+  closeShare();shareActions(actions);
   body.replaceChildren();studioNote.textContent='';
   $('studio-title').textContent=name;
   sheet.className=cls;sheet.showModal();sheet.scrollTop=0;
@@ -58,19 +62,70 @@ export function attachStudio(weather,land,coast,view){
     }});
   };
 }
+const actions=$('studio-actions');
+function shareActions(menu,buttons=[]){
+  const trigger=document.querySelector('[popovertarget="'+menu.id+'"]');
+  if(menu.matches(':popover-open'))menu.hidePopover();
+  menu.replaceChildren(...buttons);
+  trigger.hidden=buttons.length===0;
+}
+function pluginActions(run){
+  return Array.from(lib?.items.values()||[],mod=>btn(mod.id==='circling.satellite'
+    ?say('卫星云图','Satellite imagery'):display(mod),()=>run(mod)));
+}
+{
+  const menu=actions;
+  const trigger=document.querySelector('[popovertarget="'+menu.id+'"]');
+  menu.addEventListener('beforetoggle',e=>{
+    if(e.newState!=='open')return;
+    const r=trigger.getBoundingClientRect();
+    const css=getComputedStyle(document.documentElement);
+    const gap=side=>Math.max(10,parseFloat(css.getPropertyValue('--inset-'+side))||0);
+    const top=r.bottom+6;
+    menu.style.top=top+'px';
+    menu.style.right=Math.max(gap('right'),Math.min(innerWidth-238-gap('left'),innerWidth-r.right))+'px';
+    menu.style.maxHeight=(innerHeight-top-gap('bottom'))+'px';
+  });
+  menu.addEventListener('click',e=>{
+    if(e.target.closest('button:not(:disabled)'))menu.hidePopover();
+  },true);
+}
+export function closeShare(){
+  const menu=document.querySelector('.share-menu:popover-open');
+  if(!menu)return false;
+  menu.hidePopover();return true;
+}
+window.addEventListener('resize',closeShare);
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&closeShare())e.preventDefault();
+},true);
 export function stormActions(s){
-  const id=s?.id||null;
+  const id=s?.id??null;
   if(inspected===id)return;
   inspected=id;
-  entry.replaceChildren();entry.hidden=!id||!lib?.items.size;
-  if(!entry.hidden){
-    for(const mod of lib.items.values()){
-      const item=btn(display(mod),()=>openPlate(mod,id));
-      const arrow=document.createElement('span');arrow.textContent='›';item.append(arrow);entry.append(item);
-    }
-  }
+  const list=id==null?[]:pluginActions(mod=>openPlate(mod,id));
+  if(list.length>1){
+    entry.replaceChildren(btn(say('插件','Plugins')+' · '+list.length,()=>{
+      showSheet(say('选择插件','Choose a plugin'),'plugin-picker');
+      body.append(...list);
+      sync();
+    }));
+  }else entry.replaceChildren(...list);
+  entry.hidden=!entry.childElementCount;
 }
 $('home-language').onclick=()=>{$('language-toggle').click();localize()};
+$('buy-coffee').onclick=()=>{
+  showSheet(say('请我喝杯咖啡','Buy me a coffee'),'coffee');
+  const cup=$('buy-coffee').querySelector('svg').cloneNode(true);
+  cup.classList.add('coffee-mark');
+  cup.setAttribute('viewBox','-8 -8 40 40');
+  cup.insertAdjacentHTML('afterbegin','<circle cx="12" cy="12" r="20" fill="#ffe3b8" stroke="none"/>');
+  const title=document.createElement('h3'),note=document.createElement('p');
+  title.textContent=say('谢谢你喜欢 Circling','Thanks for enjoying Circling');
+  note.textContent=say('谢谢你陪我一起看云、追风，也让这个模拟器一点点变得更好。','Thanks for chasing storms with me and helping make this simulator better.');
+  body.append(cup,title,note);
+  showSupport(body);
+};
 $('open-home').onclick=openHome;
 $('play-game').onclick=()=>{started=true;home.close()};
 home.oncancel=e=>{if(!started)e.preventDefault()};
@@ -81,6 +136,7 @@ sheet.onclose=()=>{
   // WebKit may deliver a previous close event after the next sheet opened.
   // Do not discard freshly populated save slots or abort the next session.
   if(sheet.open)return;
+  shareActions(actions);
   active?.abort();active=null;sync();
   // The custom sheet can still be leaving the top layer. Keep its content
   // until the last painted frame. A reopen replaces it synchronously.
@@ -168,7 +224,7 @@ export async function openTrack(id,slot){
     body.innerHTML='<small></small><canvas id="history-map"></canvas><div class="history-date"><strong></strong><span></span></div><input type="range" id="history-time" step="1" min="0"><div id="history-tools"></div>';
     body.querySelector('small').textContent=(slot?.name||say('本局','This run'))+'   ·   '+
       say('峰值 ','Peak ')+peak+' kt   ·   '+say('最低气压 ','Min ')+low+' hPa';
-    const bar=$('history-time'),tools=$('history-tools'),sample=frames.length?frames:
+    const bar=$('history-time'),sample=frames.length?frames:
       track.map(([lon,lat,wind,hour,pressure])=>({storm:{lon,lat,wind,pressure},hour}));
     bar.max=Math.max(0,sample.length-1);bar.hidden=sample.length<2;
     bar.setAttribute('aria-label',say('路径时刻','Track time'));
@@ -190,13 +246,9 @@ export async function openTrack(id,slot){
     let best=0;
     for(let i=1;i<sample.length;i++)if(sample[i].storm.wind>sample[best].storm.wind)best=i;
     bar.value=best;bar.oninput=paint;paint();
-    if(frames.length&&lib?.items.size){
-      for(const mod of lib.items.values()){
-        const button=btn(mod.id==='circling.satellite'?say('生成卫星云图','Generate satellite image'):display(mod),
-          ()=>openPlate(mod,id,{storm:s,frames,index:bar.valueAsNumber}),'primary');
-        tools.append(button);
-      }
-    }
+    sliders(body,signal);
+    if(frames.length)$('history-tools').append(...pluginActions(mod=>
+      openPlate(mod,id,{storm:s,frames,index:bar.valueAsNumber,slot})));
     msg(!track.length?say('这份旧存档没有保留路径。','Track not recorded in this save.'):
       !frames.length?say('仅存路径，没有可用的历史云图。','Track only. No satellite frames retained.'):
       !lib?.items.size?say('请先添加卫星云图插件。','Add a satellite plugin to export.'):
@@ -208,7 +260,7 @@ export async function openTrack(id,slot){
 
 async function openPlate(mod,id,history=null){
   const s=history?.storm??game.sim.systems.find(s=>s.id===id);
-  if(!s||(!history&&sheet.open))return;
+  if(!s||(!history&&sheet.open&&!sheet.classList.contains('plugin-picker')))return;
   if(history)active?.abort();
   active=new AbortController();
   const {signal}=active;
@@ -230,8 +282,11 @@ async function openPlate(mod,id,history=null){
       '<div class="field"><div class="row"><strong>'+say('参考风压','Advisory values')+'</strong><button id="auto-values">'+say('自动填写','Auto-fill')+'</button></div>'+
       '<div class="inputs"><label>'+say('风速','Wind')+' · kt<input id="obs-wind" required type="number" min="0" step="0.1"></label>'+
       '<label>'+say('气压','Pressure')+' · mb<input id="obs-pressure" required type="number" min="0.1" step="0.1"></label></div></div>'+
-      '<small id="obs-note"></small><div class="exports"><button class="primary" id="save-image">'+say('保存图片','Save image')+' · PNG</button>'+
-      '<button id="save-loop">'+say('导出动图','Animation')+' · APNG</button></div></aside></div>';
+      '<small id="obs-note"></small></aside></div>';
+    const still=btn(say('保存图片','Save image')+' · PNG');
+    const loop=btn(say('保存动图','Save animation')+' · APNG');
+    still.id='save-image';loop.id='save-loop';
+    shareActions(actions,[still,loop]);
     let caption;
     bindViewer(body.querySelector('.plate-preview'),plates.canvas,stop,signal,()=>caption);
     const time=$('obs-time'),wind=$('obs-wind'),pressure=$('obs-pressure'),rate=$('obs-rate');
@@ -240,7 +295,10 @@ async function openPlate(mod,id,history=null){
     let layer=mod.products.includes(game.clouds.layer)?game.clouds.layer:mod.products[0],timer=0,manual=null;
     time.max=last;time.value=history?.index??last;
     const syncTime=sliders(body,signal);
-    for(const fps of rates)rate.add(new Option(fps+' fps',fps,false,fps===mod.fps));
+    const replayKey=JSON.stringify([history?.slot?.id??null,id,mod.id]);
+    const memory=game.clouds.replayRates;
+    const preferred=memory.get(replayKey)??mod.fps;
+    for(const fps of rates)rate.add(new Option(fps+' fps',fps,false,fps===preferred));
     const buttons=mod.products.map(key=>{
       const b=btn(say(...modes[key]),()=>{layer=key;paint(false)});
       body.querySelector('.choices').append(b);return b;
@@ -317,7 +375,12 @@ async function openPlate(mod,id,history=null){
       manual={wind:wind.valueAsNumber,pressure:pressure.valueAsNumber};
       paint(false);
     };
-    rate.onchange=()=>{if(timer){stop();start()}};
+    rate.onchange=()=>{
+      memory.delete(replayKey);
+      memory.set(replayKey,Number(rate.value));
+      if(memory.size>128)memory.delete(memory.keys().next().value);
+      if(timer){stop();start()}
+    };
     const base=()=>'Circling-'+(s.trackCode||s.id)+'-'+layer;
     saveImage.onclick=async()=>{
       stop();
@@ -333,7 +396,7 @@ async function openPlate(mod,id,history=null){
       const target=document.createElement('canvas');
       target.width=plates.canvas.width;target.height=plates.canvas.height;
       const previous=studioNote.textContent;
-      const controls=[...body.querySelectorAll('button,select,input')];
+      const controls=[...body.querySelectorAll('button,select,input'),$('studio-share')];
       controls.forEach(el=>el.disabled=true);
       try{
         const data=await loopPNG(count,fps,i=>{

@@ -30,6 +30,7 @@ export class CloudRenderer {
     this.presentation = new CloudPresentation();
     this.terminator=new TerminatorLine();
     this.collecting=collect;
+    this.replayRates=new Map();
     const width = 640, height = 512;
     const land = makeLandMask(width, height, FIELD_BOUNDS);
     const local=()=>{
@@ -64,6 +65,7 @@ export class CloudRenderer {
   enableArchive(enabled){
     if(this.collecting===enabled)return;
     this.collecting=enabled;
+    if(!enabled)this.replayRates.clear();
     if(this.worker)this.worker.postMessage({type:'archive',enabled});
     else this.archive=enabled?new CloudArchive():null;
   }
@@ -140,6 +142,7 @@ export class CloudRenderer {
     }
     this.rain=data.rain;
     this.winter=data.winter;
+    this.scalar=data.scalar;
     this.lastHours = data.hours; this.lastLayer = data.layer;
     if(serial!==this.presentation.serial)this.frameCount++;
     this.workerFrames = (this.workerFrames || 0) + 1;
@@ -217,7 +220,11 @@ export class CloudRenderer {
     this.probeKey = this.probe ? `${this.probe.lon}:${this.probe.lat}` : '';
     const data = { hours: sim.hours, env: sim.env, layer: this.layer, probe: this.probe, view: this.view, selectedId: sim.selectedId, ocean: sim.ocean.snapshot(sim.hours),
       systems: sim.systems.map(({ trail, ...s }) => s) };
-    this.requestedStorms=new Map(data.systems.filter(s=>s.kind!=='cloud').map(s=>[s.id,s]));
+    // Wind envelopes are updated in place. Keep the actual observation,
+    // not a reference to the radii of the next integration step.
+    this.requestedStorms=new Map(data.systems.filter(s=>s.kind!=='cloud').map(s=>[
+      s.id,{...s,windEnvelope:s.windEnvelope?.map(ring=>ring.slice())}
+    ]));
     if (this.worker) this.worker.postMessage(data);
     else {
       try {
@@ -231,11 +238,12 @@ export class CloudRenderer {
         const cloud=['cloud','day-night','convection'].includes(this.layer)||isInfrared(this.layer);
         const rain=this.layer==='precipitation'?precipitationField(f,details.patches):null;
         const sky=cloud||rain?this.cpuSky:f;
-        const pixels=rain?precipitationPixels(sky.view,rain):sky.pixels(this.layer);
+        const scalar=f.scalarProbe(this.layer);
+        const pixels=rain?precipitationPixels(sky.view,rain):sky.pixels(this.layer,1,undefined,scalar);
         const channels=this.layer==='cloud'||this.layer==='day-night'?visibleChannels(f,details,data.systems):null;
         const candidates=f.time-this.lastCandidates>=6?f.candidates(data.systems):[];
         if(f.time-this.lastCandidates>=6)this.lastCandidates=f.time;
-        this.accept({channels,rain,candidates,surface:surfaceSnapshot(f),winter:winterProbe(f,this.layer),
+        this.accept({channels,rain,scalar,candidates,surface:surfaceSnapshot(f),winter:winterProbe(f,this.layer),
           width:sky.width,height:sky.height,buffer:pixels.buffer,hours:data.hours,fieldHours:f.time,seasonDay:f.seasonDay,
           pressureRange:this.layer==='pressure'?pressureRange(data.systems):null,
           diagnostics:details.diagnostics(data.systems),inspection:f.inspect(this.probe),layer:this.layer});
@@ -251,12 +259,17 @@ export class CloudRenderer {
   // Overlay coordinates, hit targets and numbers must belong to the same
   // observation as the sky. Never write interpolated values into the solver.
   displayed(s){
-    if(!s||this.paused||s.kind==='cloud')return s;
+    if(!s||s.kind==='cloud')return s;
     const p=this.presentation,b=p.storms?.get(s.id);
     if(!b)return s;
+    // Pausing finishes the visible exposure, not a pending worker job.
+    // Don't advance the label to the solver's next half-hour ahead of it.
     const a=p.fromStorms?.get(s.id)??b,t=p.alpha;
+    const windEnvelope=this.showWindRings&&t<1&&a.windEnvelope&&b.windEnvelope
+      ? a.windEnvelope.map((ring,i)=>ring.map((v,j)=>v+t*(b.windEnvelope[i][j]-v)))
+      : b.windEnvelope??s.windEnvelope;
     const lon=a.lon+t*((b.lon-a.lon+540)%360-180);
-    return {...s,lon:lon>180?lon-360:lon< -180?lon+360:lon,
+    return {...s,windEnvelope,lon:lon>180?lon-360:lon< -180?lon+360:lon,
       lat:a.lat+t*(b.lat-a.lat),wind:a.wind+t*(b.wind-a.wind),
       pressure:a.pressure+t*(b.pressure-a.pressure),speed:a.speed+t*(b.speed-a.speed)};
   }
