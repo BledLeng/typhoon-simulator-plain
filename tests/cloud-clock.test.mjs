@@ -1,10 +1,22 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cloudSolutionKey,cloudDispatchInterval,SimulationClock} from '../dist/cloud-clock.js';
+import {cloudSolutionKey,cloudDispatchInterval,cloudStepCost,SimulationClock} from '../dist/cloud-clock.js';
 import {MoistAtmosphere} from '../dist/cloud-field.js';
 import {environment} from '../dist/simulation.js';
 import {CloudRenderer} from '../dist/cloud-renderer.js';
 import {CloudPresentation} from '../dist/cloud-presentation.js';
+
+test('startup and layer repaints do not throttle subsequent physics steps',()=>{
+  let mean=cloudStepCost(undefined,1250,undefined,0);
+  assert.equal(mean,0);
+  mean=cloudStepCost(mean,80,0,.5);
+  assert.equal(mean,80);
+  assert.equal(cloudStepCost(mean,900,.5,.5),80);
+  mean=cloudStepCost(mean,1800,.5,1);
+  assert.equal(mean,100);
+  for(let i=1;i<25;i++)mean=cloudStepCost(mean,180,i,i+.5);
+  assert.ok(mean>175 && mean<180);
+});
 
 test('24 Hz presentation does not regenerate identical numerical cloud frames',()=>{
   const sim={hours:0,systems:[{id:1}],env:{revision:0}};
@@ -36,7 +48,9 @@ test('renderer sends a new solution on time ticks and cheap probe-only messages 
   CloudRenderer.prototype.accept.call(r,{inspectionOnly:true,inspection:{temperature:27}});
   assert.equal(r.pending,false);assert.equal(r.inspection.temperature,27);assert.equal(r.invalidated,true);
   CloudRenderer.prototype.update.call(r,750);assert.equal(sent.length,3);
+  r.fieldHours=.5;r.workMeanMs=900;
   sim.hours=1;CloudRenderer.prototype.update.call(r,1000);assert.equal(sent.length,4);
+  CloudRenderer.prototype.update.call(r,1001);assert.equal(sent.length,4);
 });
 test('requested speed schedules numerical ticks independently of 24Hz presentation',()=>{
   assert.equal(cloudDispatchInterval(0,1),500);
@@ -55,6 +69,24 @@ test('clock retains blocked time, bounds catch-up and clears it on pause',()=>{
   assert.equal(clock.advance(.001,1,true,1,1),.001);
 });
 
+test('fixed circulation steps consume the same time at 60, 90 and 120 Hz',()=>{
+  for (const hz of [60,90,120]) for(const rate of [1,3,6,12,24]){
+    const clock=new SimulationClock(true);
+    let hours=0,ticks=0;
+    for(let frame=0;frame<hz*5;frame++){
+      const completed=.5*Math.floor(hours*2+1e-8);
+      const step=clock.advance(1/hz,rate,true,hours,completed);
+      assert.ok(Math.abs(24*step-Math.round(24*step))<1e-9);
+      hours+=step;ticks+=Math.round(step*24);
+    }
+    assert.equal(ticks,rate*120);
+    clock.advance(0,rate,false,hours,hours);
+    assert.equal(clock.advance(1/2000,rate,true,hours,hours),0);
+  }
+  const legacy=new SimulationClock(true);
+  assert.ok(Math.abs(legacy.advance(.3,1,true,.485,0)-.015)<1e-8);
+});
+
 test('a fast enough worker can advance 24 simulated hours per real second without coarsening steps',()=>{
   for(const rate of [1,3,6,12,24]) {
     const clock=new SimulationClock();let hours=0,completed=0;
@@ -66,12 +98,12 @@ test('a fast enough worker can advance 24 simulated hours per real second withou
     assert.ok(Math.abs(hours-rate*10)<1e-6,`${rate}h/s advanced ${hours}h`);
   }
 });
-test('24 Hz presentation keeps fractional frame time on 60/120 Hz displays',()=>{
+test('normal playback divides both 60/120 Hz display clocks evenly',()=>{
   for(const hz of [60,120]){
     let count=0;
     const p={current:{image:{},patches:[]},previous:{image:{},patches:[]},output:{},patchOutputs:new Map(),
       duration:1000,started:0,lastPaint:-Infinity,active:true,serial:0,mix:()=>count++};
     for(let frame=0;frame<=hz;frame++)if(CloudPresentation.prototype.paint.call(p,frame*1000/hz))count++;
-    assert.ok(count>=24 && count<=25,`${hz}Hz display: ${count} cloud frames`);
+    assert.equal(count,31,`${hz}Hz display: ${count} cloud frames`);
   }
 });

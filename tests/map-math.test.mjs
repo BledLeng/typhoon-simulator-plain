@@ -1,6 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { project, unproject, fitRegion, zoomAt, worldAt, REGION, formatCoordinate, constrainView, normalizeLongitude } from '../dist/map-math.js';
+import {coastTarget,dragVelocity} from '../dist/map-math.js';
+
+test('camera coast is frame independent, limited, and stops on a held release',()=>{
+  const start={x:2,y:0,scale:800};
+  const fling=dt=>{
+    const v={x:0,y:0,at:0,touch:true};
+    for(let i=dt;i<=160;i+=dt)dragVelocity(v,{x:i-dt,y:0},{x:i,y:0},i);
+    assert.equal(coastTarget(v,265,start,390),null);
+    return coastTarget(v,160,start,390).to;
+  };
+  assert.ok(Math.abs(fling(5).x-fling(16).x)<1e-10);
+  assert.ok(fling(8).x<2&&fling(8).x>1.79);
+  assert.ok(coastTarget({x:999,y:0,at:0},0,start,390).to.x>1.79);
+});
 
 test('Mercator projection round trips across the region', () => {
   for (let lon = 90; lon <= 180; lon += 5) for (let lat = -10; lat <= 65; lat += 5) {

@@ -32,6 +32,13 @@ test('compiled state remains finite through fine-mesh movement, regridding and r
     for(const mesh of [field,...details.patches.values()]) {
       assert.ok(mesh.kernel);
       for(const key of ['water','vapor','temperature','convection'])assert.ok(mesh[key].every(Number.isFinite),key);
+      for(const scratch of mesh.regridBuffers??[]){
+        for(const key of ['convection','soilHeat','soilWater','eyeVapor','eyeWater']){
+          const view=mesh[key];
+          assert.ok(view.buffer!==scratch.buffer||view.byteOffset!==scratch.byteOffset,
+            'moving nest may not overwrite donor '+key);
+        }
+      }
     }
   }
   assert.ok(details.patches.get(1).meshMoves>0);

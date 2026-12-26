@@ -1,8 +1,9 @@
-import { MoistAtmosphere } from './cloud-field.js?v=eye-low-44';
+import { MoistAtmosphere } from './cloud-field.js?v=cold-towers-52';
 import { clamp, radiusOfMaximumWind } from './simulation.js?v=eye-42';
 import { longitudeDelta } from './geography.js';
 import { project, unproject } from './map-math.js';
 import {advanceEyeLowCloud} from './eye-low-cloud.js';
+import {startNest} from './nest-job.js';
 
 const QUANTITIES = ['vapor', 'water', 'temperature', 'cold'];
 const AUXILIARY_QUANTITIES = ['displayPrevious', 'soilWater', 'soilHeat', 'convection', 'eyeWater', 'eyeVapor'];
@@ -45,14 +46,20 @@ export class CloudDetails {
       ? [Math.round(offsetX), Math.round(rows)] : null; // a polar clamp can be fractional
     this.seed(patch, donor, false, shift);
     patch.next = QUANTITIES.map(name => donor[name]);
-    patch.regridBuffers = AUXILIARY_QUANTITIES.map(name => donor[name]);
+    // Soil and convection may live in WASM. Swapping an adopted view into
+    // the scratch list aliases the next move's donor when the kernel copies
+    // back into its own heap. Keep scratch independent across every move.
+    for(const name of AUXILIARY_QUANTITIES){
+      donor[name].set(patch[name]);
+      patch[name]=donor[name];
+    }
     patch.centerLon += dx;
     patch.centerLat = unproject(0, project(0, patch.centerLat).y + (top - donor.top)).latitude;
     patch.meshMoves = (patch.meshMoves || 0) + 1;
     patch.refreshEnvironment(env, patch.time);
   }
 
-  advancePatch(patch, env, systems, maxStep) {
+  preparePatch(patch, env, systems) {
     const parent = this.parent, hours = Math.max(0, parent.time - patch.time);
     // New user-created clouds must also enter visible nests while paused.
     patch.advance(0, env, systems);
@@ -68,13 +75,12 @@ export class CloudDetails {
         for (let x = 0; x < patch.width; x++) patch.seaCooling[y * patch.width + x] = parent.sample(parent.seaCooling, xs[x], py);
       }
     }
-    patch.advance(hours, env, systems, maxStep);
   }
 
   diagnostics(systems) {
     const result = this.parent.diagnostics(systems);
     // Resolve cloud transport and eye structure on the inner mesh when present;
-    // retain the parent humidity/convection for intensity feedback.
+    // couple wall heating to intensity alongside the wider parent humidity.
     for (let i = 0; i < systems.length; i++) for (const patch of this.patches.values()) {
       const p = patch.point(systems[i].lon, systems[i].lat);
       if (p.x < patch.width * .2 || p.x > patch.width * .8 || p.y < patch.height * .2 || p.y > patch.height * .8) continue;
@@ -202,6 +208,13 @@ export class CloudDetails {
     const active = new Set();
     // Bound work and memory independently of the number of latent cloud seeds.
     const chosen = [];
+    const pending=[];
+    const team=parent.kernel?.team;
+    // Only overlap nests separated by more than both footprints and a
+    // parent interpolation halo. Nearby interacting storms remain ordered.
+    const dispersed=team && ordered.length>=2 && ordered.every((s,i)=>
+      Math.abs(s.lat)<64 && (this.patches.get(s.id)?.dx??0)*160<.55 && ordered.slice(i+1).every(t=>
+        Math.abs(s.lat-t.lat)>20 || Math.abs(longitudeDelta(s.lon,t.lon))>42));
     for (const storm of ordered) {
       if (chosen.length >= 3) break;
       // One patch evolves all vortices in its domain; avoid stacked duplicate
@@ -218,6 +231,7 @@ export class CloudDetails {
         const dx = dy / Math.cos(latitude * Math.PI / 180);
         const bounds = { west: storm.lon - dx, east: storm.lon + dx, north: Math.min(85, latitude + dy), south: Math.max(-85, latitude - dy) };
         const next = new MoistAtmosphere(parent.seed, 160, 160, null, bounds);
+        next.terrain = parent.terrain;
         next.eyeWater=new Float32Array(next.n);next.eyeVapor=new Float32Array(next.n);
         next.refreshEnvironment(env, parent.time);
         this.seed(next, patch || parent);
@@ -238,12 +252,26 @@ export class CloudDetails {
       // keeps each parcel in world coordinates instead of dragging a square.
       patch.viewLon = storm.lon; patch.viewLat = storm.lat;
       const elapsed=parent.time-patch.time;
-      this.advancePatch(patch, env, systems, .125);
-      advanceEyeLowCloud(patch,systems,elapsed);
-      if (patch.time > 0 && patch.feedbackTime !== parent.time) {
-        this.restrictToParent(patch); patch.feedbackTime = parent.time;
+      this.preparePatch(patch,env,systems);
+      const solve=()=>{
+        if(elapsed<=0)return;
+        patch.advance(elapsed,env,systems,.125);
+        advanceEyeLowCloud(patch,systems,elapsed);
+      };
+      let wait;
+      if(dispersed && elapsed>0 && elapsed<=.5 && parent.time-patch.envTime<=3 &&
+          pending.length<team.lanes-1 && chosen.length<ordered.length){
+        try{wait=startNest(team,pending.length,patch,systems,elapsed)}
+        catch{delete patch.mailbox}
       }
+      if(!wait)solve();
+      const finish=()=>{
+        if(wait&&!wait())solve();
+        if(patch.time>0 && patch.feedbackTime!==parent.time)this.restrictToParent(patch);
+      };
+      if(dispersed)pending.push(finish);else finish();
     }
+    for(const finish of pending)finish();
     for (const [id, patch] of this.patches) if (!active.has(id)) {
       this.restrictToParent(patch);
       this.patches.delete(id);

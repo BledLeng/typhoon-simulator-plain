@@ -1,26 +1,55 @@
-import {bindMarkup, say, t, stormText, eventText} from './i18n.js';
+import {bindMarkup, language, say, t, stormText, eventText} from './i18n.js';
+import {modelCalendar} from './calendar.js';
+import {winterColor} from './snow.js';
+import {bindAtlas} from './atlas.js';
 import { Simulation, systemLabel, regionalGrade, gradeNote, isHighLatitudeSystem, visibleSystem, toKnots, pacificLongitude, windRadii } from './simulation.js?v=eye-42';
-import { CloudRenderer } from './cloud-renderer.js?v=eye-low-44';
-import { formatCoordinate } from './map-math.js';
+import { CloudRenderer } from './cloud-renderer.js?v=cold-towers-52';
+import { formatCoordinate,project } from './map-math.js';
 import { eyeStructureDetails } from './eye-morphology.js?v=eye-42';
 import { EnvironmentEditor } from './environment-editor.js?v=eye-42';
 import { PopupMenu } from './popup-menu.js';
-import { MAP_LAYERS, INITIAL_RADIUS, radiusFromPosition, positionFromRadius, spawnOptions, nextTimeRate } from './weather-options.js?v=eye-low-44';
+import { MAP_LAYERS, INITIAL_RADIUS, radiusFromPosition, positionFromRadius, spawnOptions } from './weather-options.js?v=eyewall-45';
 import { pressureRange } from './pressure-field.js';
 import { circulationRadius } from './wind-rings.js?v=eye-42';
 import { trackLabel } from './storm-identifiers.js';
-import { SimulationClock } from './cloud-clock.js';
-import { isInfrared, scaleRGBA } from './satellite-scales.js?v=eye-low-44';
+import {SimulationClock,TICKS_PER_HOUR} from './cloud-clock.js';
+import { bindLandfallSound } from './landfall-sound.js';
+import { isInfrared, scaleRGBA } from './satellite-scales.js?v=ott-magenta-48';
+import { OTT_CHART, ottChartPixels } from './ott-chart.js';
+import {precipColor,maxRate,samplePrecipitation} from './precipitation.js';
 
+function put(el,value){
+  const next=String(value);
+  if(el.textContent!==next)el.textContent=next;
+}
 export class WeatherSandbox {
-  constructor({ canvas, screenPoint, locate, follow, invalidate, isLand, elevation, makeLandMask }) {
+  constructor({ canvas, studio, screenPoint, locate, follow, invalidate, isLand, elevation, makeLandMask, labels, fly }) {
+    this.studio=studio;
     this.canvas = canvas; this.screenPoint = screenPoint; this.locate = locate;
     this.follow = follow; this.invalidate = invalidate;
-    const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    const demo = new URLSearchParams(location.search).get('case') === 'pacific';
+    const seed = demo ? 117 : crypto.getRandomValues(new Uint32Array(1))[0];
     this.sim = new Simulation(seed, isLand, elevation); this.sim.populate();
+    // Optional fully simulated Pacific case; regular runs retain stochastic genesis.
+    if (demo) {
+      Object.assign(this.sim.env,{humidity:82, shear:5, seaTemperature:30, mixedLayer:94});
+      this.sim.add('disturbance',134,17,{radius:530,wind:55,organization:.9,convection:.85,warmCore:.76,eye:.52});
+    }
     this.clouds = new CloudRenderer(invalidate, this.sim, makeLandMask);
+    this.connectClock(this.clouds);
+    this.makeLandMask=makeLandMask;
     this.paused = false; this.rate = 1; this.previousTime = null;
-    this.clock = new SimulationClock();
+    this.clock = new SimulationClock(true);
+    this.soundLandfall = bindLandfallSound(document.querySelector('#landfall-sound'));
+    const info = document.querySelector('#info-toggle');
+    info.onclick = () => {
+      this.clouds.hideInfo = !this.clouds.hideInfo;
+      info.setAttribute('aria-pressed', String(!this.clouds.hideInfo));
+      for (const id of ['grid-toggle','wind-rings']) document.getElementById(id).disabled = this.clouds.hideInfo;
+      this.canvas.closest('main').classList.toggle('hide-info', this.clouds.hideInfo);
+      if (this.clouds.hideInfo && !this.panel.hidden) this.showPanel(false);
+      this.invalidate();
+    };
     this.lastUI = -Infinity; this.lastSave = -Infinity; this.menuLocation = null; this.inspectedId = null;
     this.panel = document.querySelector('#environment-panel');
     this.menuElement = document.querySelector('#spawn-menu');
@@ -42,11 +71,23 @@ export class WeatherSandbox {
       `<button role="menuitemradio" aria-checked="${key === 'cloud'}" data-layer="${key}"><svg class="layer-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><span>${title}</span></button>`).join('');
     this.fields = document.querySelector('#environment-values');
     const fieldNames = ['海表温度', '相对湿度', '垂直风切变', '环境气压', '低层气流', 'ENSO', '副高中心', '副高强度', '海洋热含量', '26°C 水层深度', '季风槽 / 冷空气', '气温 / 凝结水'];
-    this.values = fieldNames.map(name => {
+    fieldNames.push('积雪水当量','冷空气降温');
+    const detail = document.querySelector('#environment-detail');
+    this.values = fieldNames.map((name,i) => {
       const dt = document.createElement('dt'), dd = document.createElement('dd');
-      dt.textContent = name; this.fields.append(dt, dd); return dd;
+      dt.textContent = name; (i<3?this.fields:detail).append(dt, dd); return dd;
     });
-    bindMarkup(this.layerMenuElement); bindMarkup(this.fields);
+    const rateName=document.createElement('dt'),rateValue=document.createElement('dd');
+    rateName.textContent='降水强度';this.fields.append(rateName,rateValue);
+    this.rainRow=[rateName,rateValue];
+    bindMarkup(this.layerMenuElement); bindMarkup(this.fields);bindMarkup(detail);
+    this.metrics=[...document.querySelectorAll('#system-metrics b')];
+    this.quadrants=[7,10,12].map(()=>{
+      const row=document.querySelector('#wind-quadrants tbody').insertRow();
+      const th=document.createElement('th'); th.scope='row'; row.append(th);
+      return [th,...Array.from({length:4},()=>row.insertCell())];
+    });
+    this.panel.addEventListener('toggle',()=>{if(!this.panel.hidden)this.updateUI()},true);
     this.menu = new PopupMenu(this.menuElement, '[data-spawn]', item => this.spawn(item.dataset.spawn));
     this.layerMenu = new PopupMenu(this.layerMenuElement, '[data-layer]', item => this.selectLayer(item.dataset.layer), () => this.setLayerExpanded(false));
     const radius = document.querySelector('#spawn-radius');
@@ -65,31 +106,29 @@ export class WeatherSandbox {
     document.querySelector('#ranking-close').addEventListener('click', () => this.ranking?.close());
     document.querySelector('#pause').addEventListener('click', () => {
       this.paused = !this.paused; this.previousTime = null;
+      this.lastMetrics = -Infinity;
       const button = document.querySelector('#pause');
       button.setAttribute('aria-label', t(this.paused ? '继续模拟' : '暂停模拟'));
       button.innerHTML = this.paused ? '<svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>';
       this.updateUI();
       invalidate();
     });
-    document.querySelector('#time-rate').addEventListener('click', event => {
-      this.rate = nextTimeRate(this.rate);
-      event.currentTarget.textContent = `${this.rate}h/s`; invalidate();
+    this.atlas = bindAtlas(this, labels, fly);
+    document.querySelector('#environment-toggle').addEventListener('click', () => {
+      const open = this.panel.hidden || this.inspectedId !== null;
+      this.inspectedId = null; this.sim.release();
+      this.showPanel(open);
     });
-    document.querySelector('#environment-toggle').addEventListener('click', () => this.showPanel(this.panel.hidden));
     document.querySelector('#wind-rings').addEventListener('click', event => {
       this.clouds.showWindRings = !this.clouds.showWindRings;
       event.currentTarget.setAttribute('aria-pressed', String(this.clouds.showWindRings)); invalidate();
     });
     this.editor = new EnvironmentEditor(this);
-    document.querySelector('#genesis-rate').addEventListener('click', () => this.editor.show(true));
     document.querySelector('#environment-edit-toggle').addEventListener('click', () => this.editor.show(!this.editor.isOpen));
-    for (const id of ['weather-layer','layer-toggle']) document.querySelector(`#${id}`).addEventListener('click', event => this.showLayers(event.currentTarget));
-    // Guidance remains live over the docked inspector; it never covers the storm centre.
-    document.addEventListener('pointermove', event => {
-      if (event.pointerType === 'mouse' && event.target !== canvas) {
-        const rect = canvas.getBoundingClientRect(); this.move({ x: event.clientX - rect.left, y: event.clientY - rect.top });
-      }
-    });
+    for (const id of ['weather-layer','layer-toggle']) {
+      const button=document.getElementById(id);
+      this.layerMenu.bindTrigger(button,()=>this.showLayers(button));
+    }
     document.querySelector('#close-panel').addEventListener('click', () => this.showPanel(false));
     document.querySelector('#release-storm').addEventListener('click', () => this.release());
     document.addEventListener('pointerdown', event => {
@@ -102,6 +141,7 @@ export class WeatherSandbox {
     this.refreshLanguage();
   }
   refreshLanguage() {
+    this.atlas.localize();
     this.rankingCount = -1;
     document.querySelector('#pause').setAttribute('aria-label', t(this.paused ? '继续模拟' : '暂停模拟'));
     document.querySelector('#actual-rate').textContent = this.paused ? t('已暂停') : say('实际 ','Actual ')+this.clock.actualRate.toFixed(1)+'h/s';
@@ -111,8 +151,15 @@ export class WeatherSandbox {
     this.selectLayer(this.clouds.layer);
     this.updateUI();
   }
-  get running() { return !this.paused && !document.hidden; }
+  get running() { return !this.studio?.blocked() && !this.paused && !document.hidden; }
   handleKeyDown(event) {
+    if(this.studio?.blocked())return;
+    if (event.target?.closest?.('#search')) return;
+    if (event.key?.toLowerCase() === 'h' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey
+      && !event.target?.closest?.('input,select,textarea,[contenteditable="true"],dialog')) {
+      document.querySelector('#info-toggle').click();
+      return;
+    }
     if (event.key === 'Shift' && !event.repeat && !event.defaultPrevented
       && !event.target?.closest?.('input,textarea,[contenteditable="true"]')) {
       this.beginIntervention();
@@ -137,6 +184,7 @@ export class WeatherSandbox {
     this.updateUI(); this.invalidate();
   }
   beginIntervention() {
+    if (this.inspectedId === null || this.editor.isOpen || this.ranking.open) return false;
     const system = this.sim.systems.find(s => s.id === this.inspectedId && visibleSystem(s));
     if (!system || isHighLatitudeSystem(system)) return false;
     this.menu?.close(); this.layerMenu?.close(); this.editor.show(false);
@@ -153,36 +201,83 @@ export class WeatherSandbox {
     if (this.layerMenu.isOpen) { this.layerMenu.close(); return; }
     this.menu?.close(); this.editor.show(false);
     const r = trigger.getBoundingClientRect();
-    this.layerMenu.open(r.left,r.bottom,trigger,r.top); this.setLayerExpanded(true);
+    this.layerMenu.open(trigger.id === 'layer-toggle' ? r.right - 246 : r.left, r.bottom, trigger, r.top);
+    this.setLayerExpanded(true);
   }
   selectLayer(layer) {
     const choice = this.layers.find(([key]) => key === layer); if (!choice) return;
     this.clouds.layer = layer;
+    this.atlas.layer(layer,t(choice[1]));
     this.canvas.closest('.map-shell').dataset.cloudLayer = layer;
     const legend = document.querySelector('#cloud-product-legend');
     const conv = layer === 'convection', ir = isInfrared(layer), solar = layer === 'day-night';
-    legend.hidden = !(conv || ir || solar || layer === 'pressure'); legend.dataset.product = layer;
-    legend.textContent = conv ? t('根据上升凝结和云水估算活跃度；灰色为不活跃云，不是雷达回波。')
+    const rain=layer==='precipitation';
+    const snow=layer==='snow',winter=snow||layer==='outbreak';
+    this.rainRow.forEach(el=>el.hidden=!rain);
+    legend.hidden = !(conv || ir || solar || rain || winter || layer === 'pressure'); legend.dataset.product = layer;
+    legend.textContent = rain ? say('降水 · 模拟水当量 mm/h，青色为雪，灰白色为云。','Precipitation · Simulated mm/h water equivalent. Cyan: snow. Grey: clouds.')
+      : conv ? t('根据上升凝结和云水估算活跃度；灰色为不活跃云，不是雷达回波。')
       : solar ? t('金线为晨昏线。日侧看可见光云水，夜侧看热红外，冷云顶更亮。时间为模拟 UTC。')
       : layer === 'infrared' ? t('模拟亮温：深红是冷云顶，较暖的云呈浅色到绿色，+8 °C 及以上透明。')
       : t('同一时刻的模拟红外亮温，仅改变增强色表；非实测卫星资料。');
     const scale = document.querySelector('#satellite-scale');
-    scale.hidden = !(conv || ir || solar);
+    scale.hidden = !(conv || ir || solar || rain || winter);
+    scale.toggleAttribute('data-precip',rain);
+    scale.toggleAttribute('data-ott-chart', layer === 'ir-ott');
     scale.querySelector('canvas').hidden = solar;scale.querySelector('small').hidden = solar;
     if (solar) scale.querySelector('strong').textContent = t('昼夜 · 金线为晨昏线（模拟 UTC）');
-    if (conv || ir) {
+    if(rain){
+      const strip=scale.querySelector('canvas');
+      strip.width=320;
+      const ctx=strip.getContext('2d');
+      for(let x=0;x<320;x++){
+        const snow=x>=256;
+        const value=maxRate*(snow?((x-256)/64)**2:(x/256)**2);
+        const [r,g,b]=precipColor(Math.max(.05,value),snow);
+        ctx.fillStyle='rgb('+[r,g,b].join(',')+')';ctx.fillRect(x,0,1,1);
+      }
+      scale.querySelector('strong').textContent=say('雨','Rain');
+      const ticks=[say('小','Light'),say('中','Moderate'),say('大','Heavy')];
+      scale.querySelectorAll('small span').forEach((s,i)=>s.textContent=ticks[i]);
+      scale.dataset.snow=say('雪','Snow');
+      scale.setAttribute('aria-label',legend.textContent);
+    } else if (winter) {
+      legend.textContent=snow?say('地面积雪水当量（mm），常年冰盖为白色。当前降雪请看「降水」。',
+        'Ground snow in mm of water equivalent. White includes ice sheets. See Precipitation for falling snow.')
+        :say('冷空气造成的模拟降温，不是当地实测气温。','Simulated cooling from cold outbreaks, not absolute air temperature.');
+      scale.querySelector('strong').textContent=snow?say('积雪水当量 · mm','Snow water equivalent · mm'):say('冷空气降温 · °C','Cold air cooling · °C');
+      const strip=scale.querySelector('canvas');
+      strip.width=240;
+      const ctx=strip.getContext('2d');
+      for(let i=0;i<240;i++){
+        const [r,g,b]=winterColor(snow,(snow?60:18)*i/239);
+        ctx.fillStyle='rgb('+[r,g,b].join(',')+')';ctx.fillRect(i,0,1,1);
+      }
+      scale.querySelectorAll('small span').forEach((s,i)=>s.textContent=(snow?['0','30','60+']:['0','9','18+'])[i]);
+      scale.setAttribute('aria-label',legend.textContent);
+    } else if (layer === 'ir-ott') {
+      scale.querySelector('strong').textContent = 'ENHANCED INFRARED / OTT';
+      const strip = scale.querySelector('canvas');
+      if (strip.width !== OTT_CHART.width) strip.width = OTT_CHART.width;
+      strip.getContext('2d').putImageData(new ImageData(ottChartPixels(), OTT_CHART.width, 1), 0, 0);
+      scale.querySelectorAll('small span').forEach((span, i) => { span.textContent = OTT_CHART.ticks[i]; });
+    } else if (conv || ir) {
       scale.querySelector('strong').textContent = t(choice[1]) + ' · ' + t(conv ? '模拟活跃度' : '模拟亮温 °C');
-      const strip = scale.querySelector('canvas'), ctx = strip.getContext('2d');
+      const strip = scale.querySelector('canvas');
+      if (strip.width !== 261) strip.width = 261;
+      const ctx = strip.getContext('2d');
+      const warm=layer==='infrared'?8:40, cold=-90;
       ctx.clearRect(0,0,strip.width,strip.height);
       for (let x=0;x<strip.width;x++) {
         const f=x/(strip.width-1);
-        const [r,g,b,a]=scaleRGBA(layer,conv?f:layer==='infrared'?8-98*f:40-130*f);
+        const [r,g,b,a]=scaleRGBA(layer,conv?f:warm+(cold-warm)*f);
         ctx.fillStyle=`rgba(${r},${g},${b},${a/255})`;
         ctx.fillRect(x,0,1,1);
       }
-      const ticks = conv ? ['弱','0.5','强'] : layer==='infrared' ? ['+8','−41','−90'] : ['+40','−25','−90'];
+      const ticks = conv ? ['弱','0.5','强'] : [`+${warm}`,`−${-(warm+cold)/2}`,`−${-cold}`];
       scale.querySelectorAll('small span').forEach((span,i)=>{span.textContent=t(ticks[i]);});
     }
+    if(!rain&&!winter)scale.setAttribute('aria-label',t('模拟云图色标'));
     document.querySelector('#weather-layer').textContent = `${say("图层：","Layer: ")}${t(choice[1])} ▾`;
     for (const item of this.layerMenuElement.querySelectorAll('[data-layer]')) item.setAttribute('aria-checked',String(item.dataset.layer === layer));
     if (layer === 'pressure') this.updatePressureLegend();
@@ -223,33 +318,57 @@ export class WeatherSandbox {
       result.append(wind, pressure); row.append(rank, title, result); rows.append(row);
     }
   }
-  update(time) {
+  connectClock(clouds){
+    clouds.onPublish=()=>{
+      if(this.clouds!==clouds||this.rate<6||!this.running)return;
+      const now=performance.now();
+      this.advanceClock(now);
+      if(this.running)clouds.update(now,true);
+    };
+  }
+  advanceClock(time) {
+    time=Math.max(time,this.previousTime??time);
     const elapsed = this.previousTime === null ? 0 : Math.min(.25, Math.max(0, (time - this.previousTime) / 1000));
-    const dt = Math.min(.08, elapsed);
     this.previousTime = time;
     // Camera/controls remain on the display clock. Circulation integrates on
-    // the cloud's 24 Hz clock, not 120 full-system scans per second.
+    // fixed 150-second ticks, not 120 full-system scans per second.
     this.physicsElapsed = (this.physicsElapsed || 0) + (this.running ? elapsed : 0);
-    if (this.running && this.physicsElapsed >= (this.rate >= 12 ? 0 : 1 / 24)) {
+    if (this.running && this.clouds.fieldHours!==undefined && this.physicsElapsed >= (this.rate >= 6 ? 0 : 1 / 24)) {
       // Back-pressure keeps circulation and moist-field time together on slow devices.
       // Never let the visible numerical atmosphere fall hours/days behind the markers.
-      const advance = this.clock.advance(this.physicsElapsed, this.rate, true, this.sim.hours, this.clouds.fieldHours ?? 0);
+      const advance = this.atlas.limit(this.sim.hours, this.clock.advance(this.physicsElapsed, this.rate, true, this.sim.hours, this.clouds.fieldHours ?? 0));
       const started = performance.now();
-      if (advance > 1e-8) this.sim.advance(advance);
+      if (advance > 1e-8) {
+        // The event buffer is capped, so compare records instead of lengths.
+        const previous = this.sim.landfalls.at(-1);
+        const count=Math.max(1,Math.ceil(advance*TICKS_PER_HOUR-1e-8));
+        for(let i=0;i<count;i++)this.sim.step(advance/count);
+        const hit = this.sim.landfalls.at(-1);
+        if (hit && hit !== previous) this.soundLandfall(hit);
+      }
+      if (this.atlas.reached(this.sim.hours)) document.querySelector('#pause').click();
       this.physicsPeakMs = Math.max(this.physicsPeakMs || 0, performance.now() - started);
       this.physicsElapsed = 0;
     }
     if (!this.running) { this.physicsElapsed = 0; this.clock.advance(0, this.rate, false, this.sim.hours, 0); }
+  }
+  update(time){
+    const dt=Math.min(.08,Math.max(0,(time-(this.followTime??time))/1000));
+    this.followTime=time;
+    this.advanceClock(time);
+    this.clouds.paused = !this.running;
     this.clouds.requestedRate = this.rate;
     this.clouds.update(time);
     // Diagnostics and DOM labels are not an animation clock. Rewriting all
     // of them on every display frame also woke layout while a menu was held.
-    if (time - (this.lastMetrics ?? -Infinity) >= 250) {
+    if (!this.running || time - (this.lastMetrics ?? -Infinity) >= 250) {
       this.lastMetrics = time;
       this.canvas.dataset.cloudFrames = String(this.clouds.frameCount);
       this.canvas.dataset.cloudWorkerFrames = String(this.clouds.workerFrames || 0);
+      this.canvas.dataset.renderedLayer = this.clouds.lastLayer || '';
       this.canvas.dataset.cloudHours = String(this.clouds.lastHours);
       this.canvas.dataset.cloudKernel = this.clouds.kernel || 'initializing';
+      this.canvas.dataset.cloudLanes = String(this.clouds.lanes || 1);
       this.canvas.dataset.cloudWorkMs = String(this.clouds.workMs || 0);
       this.canvas.dataset.cloudWorkMeanMs = String(this.clouds.workMeanMs || 0);
       this.canvas.dataset.cloudDetailCount = String(this.clouds.patches.length);
@@ -266,15 +385,22 @@ export class WeatherSandbox {
     const lastEvent = this.sim.events.at(-1);
     if (lastEvent && lastEvent !== this.lastEvent) { this.lastEvent = lastEvent; this.notify(lastEvent.message); }
     const selected = this.sim.systems.find(s => s.id === this.sim.selectedId);
-    if (selected) this.follow(selected.lon, selected.lat, dt);
-    if (time - this.lastUI > 250 || this.lastSelectedUI !== this.sim.selectedId) {
+    if (selected) {
+      const shown=this.clouds.displayed(selected);
+      this.follow(shown.lon, shown.lat, dt);
+    }
+    if (!this.running || time - this.lastUI > 250 || this.lastSelectedUI !== this.sim.selectedId) {
       this.lastUI = time; this.lastSelectedUI = this.sim.selectedId; this.updateUI();
     }
-    if (time - this.lastSave > 5000) { this.lastSave = time; this.save(); }
+    if (this.running && time-this.lastSave > 30000) { this.lastSave = time; this.save(); }
   }
-  draw(context, scale, width, height, drawCoasts) { this.clouds.draw(context, this.sim, this.screenPoint, scale, width, height, drawCoasts); }
+  draw(context, scale, width, height, drawCartography) {
+    this.clouds.draw(context, this.sim, this.screenPoint, scale, width, height, drawCartography);
+  }
   showPanel(show) {
-    if (show) this.editor?.show(false);
+    if (show) { this.editor?.show(false); this.menu.close(); this.layerMenu.close(); }
+    else this.inspectedId = null;
+    if(show && this.panel.hidden) this.panel.scrollTop=0;
     this.panel.hidden = !show;
     document.querySelector('#environment-toggle').setAttribute('aria-pressed', String(show));
     this.updateUI(); this.invalidate();
@@ -285,6 +411,7 @@ export class WeatherSandbox {
     if (this.ranking.open) return;
     const probe = this.locate(position);
     this.probe = { lon: pacificLongitude(probe.longitude), lat: probe.latitude };
+    if (!this.panel.hidden && !this.inspectedId && this.paused) this.invalidate();
     if (this.menu.isOpen || this.layerMenu.isOpen || this.editor.isOpen) return;
     const selected = this.sim.systems.find(s => s.id === this.sim.selectedId);
     if (!selected || isHighLatitudeSystem(selected)) return;
@@ -296,11 +423,15 @@ export class WeatherSandbox {
   tap(position) {
     if (this.layerMenu.isOpen) { this.layerMenu.close(); return; }
     const nearest = this.sim.systems.filter(visibleSystem).map(s => {
-      const p = this.screenPoint(s.lon, s.lat); return { s, distance: Math.hypot(p.x - position.x, p.y - position.y) };
+      const shown=this.clouds.displayed(s);
+      const p = this.screenPoint(shown.lon, shown.lat); return { s, distance: Math.hypot(p.x - position.x, p.y - position.y) };
     }).sort((a, b) => a.distance - b.distance)[0];
     if (nearest?.distance < 24) {
       this.inspectSystem(nearest.s.id); return;
     }
+    if (this.editor.isOpen) { this.editor.show(false); return; }
+    if (!this.panel.hidden) { this.showPanel(false); return; }
+    if (this.sim.selectedId !== null) { this.move(position); return; }
     this.menuLocation = this.locate(position);
     this.menuLocation.longitude = pacificLongitude(this.menuLocation.longitude);
     if (Math.abs(this.menuLocation.latitude) > 85) {
@@ -329,19 +460,41 @@ export class WeatherSandbox {
     this.notificationTimer = setTimeout(() => { element.hidden = true; this.invalidate(); }, 2600);
     this.invalidate();
   }
+  get southernView() {
+    const view = this.clouds.view;
+    return !!view && view.north + view.south < 0;
+  }
   updateUI() {
     if (this.ranking.open) this.renderRankings();
     if (this.clouds.layer === 'pressure') this.updatePressureLegend();
-    const hours = this.sim.hours;
-    document.querySelector('#sim-time').textContent = `${say("第 ","Day ")}${Math.floor(hours / 24) + 1}${say(" 天","")} · ${String(Math.floor(hours % 24)).padStart(2, '0')}:${String(Math.floor(hours * 60 % 60)).padStart(2, '0')}`;
+    const minutes = Math.floor(this.sim.hours * 60 + 1e-6);
+    const hours = minutes / 60;
+    this.atlas.render(hours);
+    const days = Math.floor(minutes / 1440);
+    const south = this.southernView;
+    const calendar = document.querySelector('#sim-calendar');
+    const {label} = modelCalendar(this.sim.env.seasonDay, days, south, language);
+    if (calendar.textContent !== label) {
+      calendar.textContent = label;
+      if (this.editor.isOpen) this.editor.sync();
+      calendar.title = south ? say('地图中心 · 南半球','Map center · Southern Hemisphere')
+        : say('地图中心 · 北半球','Map center · Northern Hemisphere');
+    }
+    document.querySelector('#sim-day').textContent = say('第 ' + (days + 1) + ' 天', 'Day ' + (days + 1));
+    document.querySelector('#sim-time').textContent = String(Math.floor(minutes / 60) % 24).padStart(2,'0') + ':' + String(minutes % 60).padStart(2,'0');
     const storms = this.sim.systems.filter(visibleSystem);
-    document.querySelector('#system-count').textContent = this.clouds.error ? t('云场计算异常 · 请刷新') : `${storms.filter(s => s.kind === 'disturbance').length} ${say('热带','tropical')} · ${storms.filter(s => s.kind === 'subtropical').length} ${say('亚热带','subtropical')} · ${storms.filter(s => s.kind === 'extratropical').length} ${say('温带','extratropical')} · ${storms.filter(s => s.kind === 'anticyclone').length} ${say('高压','highs')} · ${this.sim.systems.filter(s => s.kind === 'cloud').length} ${say('云候选','cloud candidates')}`;
-    const selected = this.sim.systems.find(s => s.id === (this.sim.selectedId ?? this.inspectedId));
+    const tropical = storms.filter(s => !isHighLatitudeSystem(s)).length;
+    document.querySelector('#system-count').textContent = this.clouds.error ? t('云场计算异常 · 请刷新')
+      : say('模拟 · '+tropical+' 个热带系统','Simulation · '+tropical+' tropical systems');
+    if (!storms.some(s => s.id === this.inspectedId)) this.inspectedId = null;
+    const selected = this.clouds.displayed(this.sim.systems.find(s => s.id === (this.sim.selectedId ?? this.inspectedId)));
     this.canvas.dataset.systemCount = String(this.sim.systems.length);
     this.canvas.dataset.selectedStorm = selected ? String(selected.id) : '';
     this.canvas.dataset.intervenedStorm = this.sim.selectedId === null ? '' : String(this.sim.selectedId);
     const status = document.querySelector('#selected-status');
-    status.hidden = !selected || isHighLatitudeSystem(selected);
+    status.hidden = !selected || this.sim.selectedId === null;
+    document.querySelector('#steering').hidden = status.hidden;
+    document.querySelector('#steer').hidden = !selected || isHighLatitudeSystem(selected) || !status.hidden;
     if (selected) {
       let wind = status.querySelector('.selected-wind');
       if (!wind) { wind = document.createElement('span'); wind.className = 'selected-wind'; status.replaceChildren(wind, document.createTextNode('')); }
@@ -354,28 +507,120 @@ export class WeatherSandbox {
     // The docked wind/speed display above stays live. Closed inspectors need
     // neither quadrant diagnostics nor worker round-trips for pointer sampling.
     if (this.panel.hidden) { this.clouds.probe = null; return; }
+    this.studio?.stormActions(selected && !isHighLatitudeSystem(selected) ? selected : null);
     const point = selected || this.probe || { lon: 135, lat: 20 };
     const e = this.sim.environmentAt(point.lon, point.lat);
     this.clouds.probe = { lon: point.lon, lat: point.lat };
     const grid = this.clouds.inspection;
+    if(this.clouds.layer==='precipitation'){
+      const rain=this.clouds.rain;
+      const p=project(point.lon,point.lat);
+      this.rainRow[1].textContent=rain?samplePrecipitation(rain,.5+p.x/(2*Math.PI),(p.y-rain.top)/rain.span)[0].toFixed(1)+' mm/h':'—';
+    }
     if (grid && Math.hypot(grid.lon - point.lon, grid.lat - point.lat) < 1) Object.assign(e, {
       sst: grid.sst, humidity: grid.humidity, shear: grid.shear, pressure: grid.pressure, ohc: grid.ohc,
       temperature: grid.temperature, water: grid.water,
     });
     document.querySelector('#system-title').textContent = selected ? `${isHighLatitudeSystem(selected) && !selected.trackCode ? '' : t(trackLabel(selected)) + ' · '}${stormText(systemLabel(selected))}` : `${t("环境")} · ${formatCoordinate(point.lon, point.lat)}`;
-    document.querySelector('#system-summary').textContent = selected
-      ? say(`${Math.round(toKnots(selected.wind))} kt（${selected.wind.toFixed(1)} m/s，1 分钟平均）· ${Math.round(selected.pressure)} hPa · 移速 ${selected.speed.toFixed(1)} km/h。${selected.absorbedBy ? '正在被吞并。' : selected.fuji > .1 ? '双涡作用正在发展。' : ''}${isHighLatitudeSystem(selected) ? '' : this.sim.selectedId === selected.id ? '正在手动干预；光标只控制方向，Esc 结束。' : '按 Shift 关闭菜单并开始手动干预。'}`, `${Math.round(toKnots(selected.wind))} kt (${selected.wind.toFixed(1)} m/s, 1-minute mean) · ${Math.round(selected.pressure)} hPa · Motion ${selected.speed.toFixed(1)} km/h. ${selected.absorbedBy ? "Merging into another circulation. " : selected.fuji > .1 ? "Binary-vortex interaction developing. " : ""}${isHighLatitudeSystem(selected) ? "" : this.sim.selectedId === selected.id ? "Steering: pointer controls direction only; Esc releases." : "Press Shift to close this panel and steer."}`)
-      : t('随机合成气象场，非实况或预报。云水实时演算；低于 7m/s 的环流不标记。可切换云水、对流、红外和环境图层。');
+    const summary=document.querySelector('#system-summary');
+    const windGroup=document.querySelector('#wind-group'),airGroup=document.querySelector('#atmosphere-group');
+    const viewing=selected?.id??null;
+    if(this.inspectorKey!==viewing){
+      this.inspectorKey=viewing;
+      airGroup.open=!selected;
+      windGroup.open=false;
+      this.panel.scrollTop=0;
+    }
+    document.querySelector('#system-metrics').hidden=windGroup.hidden=!selected;
+    if(selected){
+      const wind=Math.round(toKnots(selected.wind)),actual=selected.wind.toFixed(1);
+      put(this.metrics[0],wind);put(this.metrics[1],Math.round(selected.pressure));put(this.metrics[2],selected.speed.toFixed(1));
+      this.metrics[0].parentElement.title=actual+' m/s · '+say('1 分钟平均','1 min mean');
+      summary.hidden=false;
+      const phase=selected.absorbedBy?say('正在被吞并','Merging'):selected.fuji>.1?say('双涡作用','Binary interaction'):'';
+      put(summary,[formatCoordinate(point.lon,point.lat),actual+' m/s '+say('（1 分钟）','(1 min)'),phase].filter(Boolean).join(' · '));
+      put(document.querySelector('#circulation-value'),Math.round(circulationRadius(selected))+' km');
+    }else{
+      summary.hidden=false;
+      put(summary,say('模拟环境 · 非实况或预报','Simulated conditions · Not a forecast'));
+    }
     const enso = e.enso > .5 ? '厄尔尼诺' : e.enso < -.5 ? '拉尼娜' : '中性';
     const data = [`${e.sst.toFixed(1)} °C`, `${Math.round(selected?.fieldHumidity ?? e.humidity)} %`, `${e.shear.toFixed(1)} m/s`, `${e.pressure.toFixed(0)} hPa`, `${Math.hypot(e.u, e.v).toFixed(1)} km/h`, `${t(enso)} ${e.enso > 0 ? '+' : ''}${e.enso.toFixed(1)}`, `${e.ridgeLon.toFixed(1)}°E ${e.ridgeLat.toFixed(1)}°N`, `${this.sim.env.ridgePressure.toFixed(0)} hPa`, `${e.ohc.toFixed(1)} kJ/cm²`, `${Math.round(e.depth26)} m`, `${Math.round(e.trough * 100)}% / ${Math.round(e.cold * 100)}%`];
     data.push(`${e.temperature.toFixed(1)}°C / ${(e.water ?? selected?.convection ?? 0).toFixed(2)} g/kg`);
-    data.forEach((value, i) => { this.values[i].textContent = value; });
+    const local=grid && Math.hypot(grid.lon-point.lon,grid.lat-point.lat)<1;
+    data.push(local&&grid.snowpack!=null ? grid.snowpack.toFixed(1)+' mm'+(grid.ice?say(' · 冰盖',' · Ice sheet'):'') : '—',
+      e.outbreak.toFixed(1)+' °C'+(e.outbreak>=10?say(' · 寒潮',' · Cold wave'):''));
+    data.forEach((value, i) => { if(i<3||airGroup.open)put(this.values[i],value); });
+    const extra = document.querySelector('#diagnostics');
+    extra.hidden = !selected || isHighLatitudeSystem(selected) || !Number.isFinite(selected.ventilation);
+    if (!extra.hidden && airGroup.open) {
+      const metrics = [
+        [say('热力潜力','Thermal potential'), toKnots(selected.thermalCapacity).toFixed(1)+' kt'],
+        [say('通风修正后','Ventilated potential'), toKnots(selected.ventilatedCapacity).toFixed(1)+' kt'],
+        [say('入流湿度','Inflow RH'), Math.round(selected.inflowHumidity)+'%'],
+        [say('海面降温','Ocean cooling'), selected.coldWake.toFixed(2)+' °C']
+      ];
+      metrics.forEach(([key,value],i)=>{
+        if(!extra.children[i*2])extra.append(document.createElement('dt'),document.createElement('dd'));
+        put(extra.children[i*2],key);put(extra.children[i*2+1],value);
+      });
+    }
     document.querySelector('#release-storm').hidden = this.sim.selectedId === null;
-    const radiiByQuadrant = selected ? windRadii(selected) : [];
-    document.querySelector('#wind-radii').textContent = selected
-      ? say(`环流范围：${Math.round(circulationRadius(selected))} km（非固定风速等级）\n模拟风圈 km · 东北/东南/西南/西北\n${radiiByQuadrant.map((radii, i) => `${[7, 10, 12][i]}级：${radii.map(Math.round).join(' / ')}`).join('\n')}\n风眼组织度 ${Math.round(selected.eye * 100)}%`, `Circulation extent: ${Math.round(circulationRadius(selected))} km (not a fixed wind category)\nSimulated wind radii, km · NE / SE / SW / NW\n${radiiByQuadrant.map((radii, i) => `Force ${[7, 10, 12][i]}: ${radii.map(Math.round).join(" / ")}`).join("\n")}\nEye organization ${Math.round(selected.eye * 100)}%`) + eyeStructureDetails(selected, say('zh', 'en'))
-      : t('7 / 10 / 12 级：13.9 / 24.5 / 32.7 m/s。四象限模拟半径，不等同 CMA 业务数据或平均时段。');
+    if(selected&&windGroup.open){
+      windRadii(selected).forEach((radii,i)=>{
+        const row=this.quadrants[i],level=[7,10,12][i];
+        put(row[0],say(level+'级','F'+level));
+        for(let j=0;j<4;j++)put(row[j+1],Math.round(radii[j])||'—');
+      });
+      const eye=isHighLatitudeSystem(selected)?'':say('风眼组织度 ','Eye organization ')+
+        Math.round((selected.eye||0)*100)+'%'+eyeStructureDetails(selected,language)+'\n';
+      put(document.querySelector('#wind-radii'),eye+say('四象限模拟半径 · 7 / 10 / 12 级：13.9 / 24.5 / 32.7 m/s。环流半径不对应固定风速。',
+        'Simulated quadrants · F7 / 10 / 12: 13.9 / 24.5 / 32.7 m/s. Circulation has no fixed wind threshold.'));
+    }
+    if(!airGroup.open)return;
     document.querySelector('#seed-info').textContent = `${say("种子 ","Seed ")}${this.sim.seed.toString(16).toUpperCase()} · ${say("NOAA 1991–2020 气候背景 · 非实况","NOAA 1991–2020 climate · not observations")}`;
+  }
+  async checkpoint(){
+    if(this.running)throw Error('Pause before saving');
+    const atmosphere=await this.clouds.checkpoint();
+    const {showWindRings,hideInfo,layer}=this.clouds;
+    return {version:1,atmosphere,simulation:this.sim.checkpoint(),layer,showWindRings,hideInfo,
+      initial:this.editor.initialEnvironment,rate:this.rate,schedule:this.atlas.schedule()};
+  }
+  async restore(save){
+    if(save.version!==1||!this.layers.some(([key])=>key===save.layer)
+       ||![save.view?.x,save.view?.y,save.view?.zoom].every(Number.isFinite))throw Error('Invalid save');
+    const sim=Simulation.resume(save.simulation,this.sim.isLand,this.sim.elevation);
+    const clouds=new CloudRenderer(()=>{},sim,this.makeLandMask,save.atmosphere,this.clouds.collecting);
+    clouds.layer=save.layer;
+    clouds.showWindRings=save.showWindRings;
+    clouds.paused=true;
+    // Don't replace the current world until the new worker has rendered it.
+    try{
+      clouds.update(performance.now());
+      const deadline=performance.now()+15000;
+      while(!clouds.workerFrames){
+        if(clouds.error||performance.now()>deadline)throw Error('Could not resume atmosphere');
+        await new Promise(done=>setTimeout(done,20));
+      }
+    }catch(error){clouds.dispose();throw error}
+    this.clouds.dispose();
+    this.sim=sim;this.clouds=clouds;clouds.invalidate=this.invalidate;
+    this.connectClock(clouds);
+    this.menu.close();this.layerMenu.close();this.editor.show(false);
+    this.inspectedId=null;this.probe=null;this.showPanel(false);
+    this.editor.initialEnvironment=save.initial;
+    this.atlas.restore(save.schedule);
+    this.previousTime=null;this.physicsElapsed=0;
+    this.clock=new SimulationClock(true);
+    this.rate=save.rate;document.querySelector('#time-rate').value=save.rate;
+    document.querySelector('#wind-rings').setAttribute('aria-pressed',String(save.showWindRings));
+    clouds.hideInfo=!save.hideInfo;
+    document.querySelector('#info-toggle').click();
+    if(!this.paused)document.querySelector('#pause').click();
+    this.refreshLanguage();
+    this.update(performance.now());
+    this.invalidate();
   }
   save() {
     try { localStorage.setItem('typhoon-plain:last-numerical-state', JSON.stringify(this.sim.snapshot())); }

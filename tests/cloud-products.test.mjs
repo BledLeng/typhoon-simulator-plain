@@ -5,6 +5,7 @@ import { CloudDetails } from '../dist/cloud-detail.js';
 import { Simulation, environment } from '../dist/simulation.js';
 import { brightnessTemperature, cloudDiagnostic, isCloudProduct } from '../dist/cloud-products.js';
 import {scaleColor, scaleRGBA} from '../dist/satellite-scales.js';
+import {OTT_CHART, ottChartPixels} from '../dist/ott-chart.js';
 
 test('satellite enhancements distinguish radiometric ranges, not storm grades',()=>{
   assert.deepEqual(scaleColor('ir-bd',-66),[0,0,0]);
@@ -22,14 +23,22 @@ test('satellite enhancements distinguish radiometric ranges, not storm grades',(
   f.convection.fill(.4);const active=f.pixels('convection');assert.ok(active[0]>active[2]+60);
 });
 
-test('OTT maps the existing IR temperature to Dapiya colour anchors and preserves the three jumps',()=>{
+test('OTT retains the two class boundaries and extends the cold end in magenta on screen and in exports',()=>{
   assert.ok(isCloudProduct('ir-ott'));
   for(const [t,c] of [[30,[0,0,0]],[-20,[0,255,255]],[-30,[0,0,115]],[-50,[255,255,0]],
-    [-60,[255,0,0]],[-70,[0,0,0]],[-80,[230,100,188]],[-90,[255,255,255]]])
+    [-60,[255,0,0]],[-70,[0,0,0]],[-80,[230,100,188]],[-90,[128,0,128]],[-100,[75,0,75]]])
     assert.deepEqual(scaleRGBA('ir-ott',t),[...c,255]);
   assert.deepEqual(scaleColor('ir-ott',-19.99),[200,200,200]);
   assert.deepEqual(scaleColor('ir-ott',-79.99),[230,230,230]);
   assert.deepEqual(scaleColor('ir-ott',-89.99),[128,0,128]);
+  assert.deepEqual(scaleColor('ir-ott',-90.01),[128,0,128]);
+  assert.equal(OTT_CHART.cold,-100);
+  const pixels=ottChartPixels();
+  assert.equal(pixels.length,4*OTT_CHART.width);
+  for(let x=0;x<OTT_CHART.width;x++){
+    const temperature=40-140*x/(OTT_CHART.width-1);
+    assert.deepEqual([...pixels.subarray(4*x,4*x+4)],scaleRGBA('ir-ott',temperature));
+  }
 });
 
 test('IR mixes radiance, not temperature; thin cloud retains warm-surface contribution', () => {

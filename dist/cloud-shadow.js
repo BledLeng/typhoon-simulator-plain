@@ -1,67 +1,113 @@
-// Two sunward samples through the simulated cloud roof. Distances are km,
-// not screen pixels; the same projection works while panning and zooming.
+// Visible-light observation only. Lighting never changes cloud water or IR.
+// All lengths are geographic kilometres, not screen-space shadow offsets.
 import {solarPosition} from './day-night.js?v=global-39';
 import {lowCloudVisibleAlpha} from './eye-low-cloud.js';
 
-const NEAR=3.5, FAR=9, FLOOR=.17, MIN_SUN=.015, FULL_SUN=.24;
-const STUDIO=[-.74,-.60,.32]; // east, south, up; fixed light for all-day cloud water
+const RAYS=[6,20,48], WEIGHTS=[.30,.52,.62];
+const FLOOR=.17, MIN_SUN=.015, FULL_SUN=.24;
+const STUDIO=[-.79,-.56,.25]; // east, south, up
+// Thick cloud scatters light back into itself; thin veils take on more of
+// the sky tone. Shared by the GPU material and its CPU fallback.
+const MATERIAL={thin:.892,body:.075,diffuseWrap:.36,shadowThin:1.18,shadowFill:.22,coolShadow:.4,
+  tallCloudTone:.026,softOcclusion:.12};
+const BODY_RAYS=[.56,.32,.12];
 const rad=Math.PI/180;
 const sat=x=>Math.max(0,Math.min(1,x));
 const ramp=x=>{const t=sat(x);return t*t*(3-2*t);};
 const glNum=n=>n.toFixed(4);
 
-// Height and coverage both matter: a dry column has no casting surface,
-// however large its residual convective activity. A proxy, not 3-D ray tracing.
+// A given mass of diffuse anvil ice intercepts less visible light than
+// small liquid droplets. Keep this optical parameter out of the IR budget.
+const ICE_EXTINCTION=.82;
+export function visibleOpacity(w,ice=0){
+  const frozen=Math.min(w,Math.max(0,ice));
+  const tau=2.6*(w-frozen)+ICE_EXTINCTION*frozen;
+  return .35*(1-Math.exp(-tau))+.65*tau/(1+tau);
+}
+
+// Thin cloud has no opaque vertical cliff. Deep condensate approaches the
+// diagnosed cloud top; the sub-km relief depends on water, not random pixels.
 function roof(w,c,trop){
-  return w<=0?0:w/(w+.13)*Math.min(trop,1.2+3*w/(w+.6)+c/(c+.045)*(trop-3));
+  if(w<=0)return 0;
+  const top=Math.min(trop,1.2+3*w/(w+.6)+c/(c+.045)*(trop-3));
+  return (1-Math.exp(-2.8*w))*top+.65*w/(w+.6);
+}
+function blockage(height,receiver,rise,distance){
+  return ramp((height-receiver-distance*rise-.2)/2.6);
 }
 
 export const cloudShadowGLSL=`
+float visibleOpacity(float w,float ice){
+  float frozen=clamp(ice,0.,w);
+  float tau=2.6*(w-frozen)+${glNum(ICE_EXTINCTION)}*frozen;
+  return .35*(1.-exp(-tau))+.65*tau/(1.+tau);
+}
 float roof(vec2 wc,float trop){
   vec2 t=max(vec2(0.),wc);
-  return t.x/(t.x+.13)*min(trop,1.2+3.*t.x/(t.x+.6)+t.y/(t.y+.045)*(trop-3.));
+  float top=min(trop,1.2+3.*t.x/(t.x+.6)+t.y/(t.y+.045)*(trop-3.));
+  return (1.-exp(-2.8*t.x))*top+.65*t.x/(t.x+.6);
 }
 vec2 columnAt(vec2 p){
   vec2 wc=texture(history,p).rg;
   wc.x=max(0.,wc.x+texture(deviationsMap,p).r);
   return wc;
 }
+float shadowAt(vec3 heights,float receiver,float rise){
+  vec3 blocked=smoothstep(vec3(.2),vec3(2.8),heights-receiver-vec3(${RAYS.map(glNum).join(',')})*rise);
+  blocked*=vec3(${WEIGHTS.map(glNum).join(',')});
+  return max(blocked.x,max(blocked.y,blocked.z));
+}
 vec4 visibleCloud(vec2 p,vec2 wc,vec3 sun,vec2 km,float trop,float a){
-  vec2 ray=sun.xy/(max(sun.z,${glNum(FLOOR)})*km);
-  float here=roof(wc,trop);
-  float d1=roof(columnAt(p+${glNum(NEAR)}*ray),trop)-here;
-  float d2=roof(columnAt(p+${glNum(FAR)}*ray),trop)-here;
+  // Scattering from dilute cloud edges. Vanishes in empty air and in
+  // optically thick cores; IR continues to use its own emissivity.
+  float tenuous = max(0.,1.-4.*a);
+  a += 1.8*a*tenuous*tenuous;
+  sun=normalize(sun);
   float direct=smoothstep(${glNum(MIN_SUN)},${glNum(FULL_SUN)},sun.z);
-  float shade=direct*max(.48*smoothstep(.60,4.6,d1),.42*smoothstep(3.8,11.,d2));
-  // Retain the small relief on dense eyewalls where roof height saturates.
-  vec2 cell=1./vec2(textureSize(history,0));
-  vec2 slope=(vec2(columnAt(p+vec2(cell.x,0.)).x,columnAt(p+vec2(0.,cell.y)).x)-wc.x)/(km*cell);
-  float facing=90.*dot(slope,sun.xy);
-  float light=.958-direct*(.15*facing/(1.+abs(facing))+.060*clamp(d1/3.5,-.45,1.))-.62*shade;
-  // A translucent receiver reveals the surface below it. Test the same
-  // blockers against ground level as well, not just against this cloud top.
-  float ground=direct*max(.34*smoothstep(1.8,8.5,here+d1),.26*smoothstep(5.,13.,here+d2));
-  float under=(1.-a)*max(shade,ground);
-  vec4 high=vec4(min(vec3(1.),vec3(light)+vec3(0.,.012,.024))*a+
-              vec3(.085,.125,.19)*under,a+under);
-  float low=max(0.,texture(deviationsMap,p).g);
-  float lowAlpha=(1.-high.a)*(1.-exp(-5.*low));
-  vec3 lowLight=vec3(.80,.825,.85)+.10*clamp(sun.z,0.,1.);
-  return high+vec4(lowLight*lowAlpha,lowAlpha);
+  float horizontal=max(length(sun.xy),.0001);
+  vec2 ray=sun.xy/(horizontal*km);
+  float rise=max(sun.z,${glNum(FLOOR)})/horizontal;
+  vec3 heights=vec3(roof(columnAt(p+ray*${glNum(RAYS[0])}),trop),
+    roof(columnAt(p+ray*${glNum(RAYS[1])}),trop),roof(columnAt(p+ray*${glNum(RAYS[2])}),trop));
+  float here=roof(wc,trop),surfaceShadow=direct*shadowAt(heights,here,rise);
+  float body=a*a*(3.-2.*a);
+  float lofty=smoothstep(4.,14.,here);
+  // Soft shadow from the same roof samples, not a new blur pass or a
+  // subpixel edge boost. It rounds out the cloud body between sharp towers.
+  float cavity=smoothstep(.35,4.85,dot(heights,vec3(${BODY_RAYS.map(glNum).join(',')}))-here);
+  float light=${glNum(MATERIAL.thin)}+(${glNum(MATERIAL.body)}-${glNum(MATERIAL.tallCloudTone)}*lofty)*body
+    -${glNum(MATERIAL.softOcclusion)}*cavity*direct*body;
+  // Central height derivatives avoid directional embossing. Clear pixels
+  // skip the normal stencil but can still receive an eyewall's cast shadow.
+  if(a>.02){
+    vec2 cell=1./vec2(textureSize(history,0));
+    vec2 gradient=vec2(
+      roof(columnAt(p+vec2(cell.x,0.)),trop)-roof(columnAt(p-vec2(cell.x,0.)),trop),
+      roof(columnAt(p+vec2(0.,cell.y)),trop)-roof(columnAt(p-vec2(0.,cell.y)),trop))/(2.*km*cell);
+    float facing=max(0.,dot(normalize(vec3(-gradient,1.)),sun))-max(0.,sun.z);
+    light+=direct*.26*facing/(.35+abs(facing))*(1.-${glNum(MATERIAL.diffuseWrap)}*body);
+  }
+  light-=.46*surfaceShadow*(${glNum(MATERIAL.shadowThin)}-${glNum(MATERIAL.shadowFill)}*body);
+  float low=max(0.,texture(deviationsMap,p).g),lowCoverage=1.-exp(-5.*low);
+  float lowHeight=.45+.95*low/(low+.08);
+  float lowShadow=direct*shadowAt(heights,lowHeight,rise);
+  float groundShadow=direct*shadowAt(heights,0.,rise);
+  float lowAlpha=(1.-a)*lowCoverage;
+  float groundAlpha=(1.-a)*(1.-lowCoverage)*.38*groundShadow;
+  float cool=1.+${glNum(MATERIAL.coolShadow)}*surfaceShadow;
+  vec3 high=min(vec3(1.),vec3(light)+vec3(0.,.012,.024)*cool);
+  vec3 lowLight=(vec3(.80,.825,.85)+.10*clamp(sun.z,0.,1.))*(1.-.60*lowShadow);
+  return vec4(high*a+lowLight*lowAlpha+vec3(.07,.10,.14)*groundAlpha,a+lowAlpha+groundAlpha);
 }`;
 export const studioLightGLSL='vec3('+STUDIO.map(glNum).join(',')+')';
 
 function sample(v,w,h,x,y){
-  // Both axes bilinear, longitude periodic, latitude clamped at the poles.
-  x-=w*Math.floor(x/w); y=Math.max(0,Math.min(h-1,y));
+  x-=w*Math.floor(x/w);y=Math.max(0,Math.min(h-1,y));
   const ix=Math.floor(x),iy=Math.floor(y),j=iy*w+ix;
-  const next=ix+1===w?1-w:1,down=iy+1===h?0:w;
-  const fx=x-ix,fy=y-iy;
+  const next=ix+1===w?1-w:1,down=iy+1===h?0:w,fx=x-ix,fy=y-iy;
   const a=v[j]+fx*(v[j+next]-v[j]),b=v[j+down]+fx*(v[j+down+next]-v[j+down]);
   return a+fy*(b-a);
 }
-
-// For a fixed azimuth every longitude in a row uses the same stencil.
 function stencil(w,h,y,dx,dy){
   const sx=Math.floor(dx),yy=Math.max(0,Math.min(h-1,y+dy)),sy=Math.floor(yy);
   return {sx,fx:dx-sx,fy:yy-sy,row:sy*w,next:Math.min(sy+1,h-1)*w};
@@ -73,13 +119,14 @@ function rowSample(v,w,x,s){
   return a+s.fy*(b-a);
 }
 
-// RGBA is straight on CPU (ImageData), premultiplied on GPU. Cache only the
-// diagnosed geometry, never the sun angle or a screen-sized shadow bitmap.
+// CPU fallback shares the GPU equations. Roofs and normals are cached by
+// field state, so changing observation products never rebuilds geometry.
 export function visiblePixels(f,solar,cache){
-  const {width:w,height:h,water,convection}=f,roofKm=cache.roofKm??=new Float32Array(f.n);
+  const {width:w,height:h,water,convection}=f;
+  const roofKm=cache.roofKm??=new Float32Array(f.n),opacity=cache.opacity??=new Float32Array(f.n);
+  const gx=cache.normalX??=new Float32Array(f.n),gy=cache.normalY??=new Float32Array(f.n);
   const valid=cache.water===water&&cache.time===f.time&&cache.revision===f.injectionRevision;
-  const sun=solar?solarPosition(f.time,f.seasonDay):null;
-  const pixels=new Uint8ClampedArray(f.n*4),opacity=cache.opacity??=new Float32Array(f.n);
+  const sun=solar?solarPosition(f.time,f.seasonDay):null,pixels=new Uint8ClampedArray(f.n*4);
   const sinHA=solar?(cache.sinHA??=new Float64Array(w)):null,cosHA=solar?(cache.cosHA??=new Float64Array(w)):null;
   if(solar)for(let x=0;x<w;x++){
     const ha=f.lon[x]*rad-sun.lon;sinHA[x]=Math.sin(ha);cosHA[x]=Math.cos(ha);
@@ -89,51 +136,53 @@ export function visiblePixels(f,solar,cache){
       const trop=17-6*Math.abs(Math.sin(f.lat[y]*rad));
       for(let x=0;x<w;x++,i++){
         const q=Math.max(0,water[i]);roofKm[i]=roof(q,Math.max(0,convection[i]),trop);
-        opacity[i]=q>0?1-Math.exp(-2.6*q):0;
+        const alpha=q>0?visibleOpacity(q,f.anvilIce?.[i]??f.upperCloud?.ice?.[i]??0):0;
+        const tenuous=Math.max(0,1-4*alpha);
+        opacity[i]=alpha+1.8*alpha*tenuous*tenuous;
       }
+    }
+    for(let y=0,i=0;y<h;y++)for(let x=0;x<w;x++,i++){
+      gx[i]=(roofKm[i+(x+1===w?1-w:1)]-roofKm[i+(x===0?w-1:-1)])/(2*f.kmx[y]);
+      gy[i]=(roofKm[i+(y+1===h?0:w)]-roofKm[i+(y===0?0:-w)])/(2*f.kmy[y]);
     }
     cache.water=water;cache.time=f.time;cache.revision=f.injectionRevision;
   }
+  const studioNorm=Math.hypot(...STUDIO),studio=STUDIO.map(x=>x/studioNorm);
   for(let y=0,i=0;y<h;y++){
     const sl=Math.sin(f.lat[y]*rad),cl=Math.cos(f.lat[y]*rad),kx=1/f.kmx[y],ky=1/f.kmy[y];
-    const fixedX=STUDIO[0]/STUDIO[2]*kx,fixedY=STUDIO[1]/STUDIO[2]*ky;
-    const near=solar?null:stencil(w,h,y,NEAR*fixedX,NEAR*fixedY);
-    const far=solar?null:stencil(w,h,y,FAR*fixedX,FAR*fixedY);
-    const south=y+1===h?0:w,north=y===0?0:-w;
+    const fixedHorizontal=Math.hypot(studio[0],studio[1]);
+    const fixed=solar?null:RAYS.map(d=>stencil(w,h,y,d*studio[0]/fixedHorizontal*kx,d*studio[1]/fixedHorizontal*ky));
     for(let x=0;x<w;x++,i++){
-      const mu=solar?sl*sun.sinDecl+cl*sun.cosDecl*cosHA[x]:STUDIO[2];
-      // Night pixels are supplied by the existing thermal product.
+      const mu=solar?sl*sun.sinDecl+cl*sun.cosDecl*cosHA[x]:studio[2];
       if(solar&&mu<-.105)continue;
-      const den=1/Math.max(mu,FLOOR);
-      const east=solar?-sun.cosDecl*sinHA[x]:STUDIO[0], southward=solar?sl*sun.cosDecl*cosHA[x]-cl*sun.sinDecl:STUDIO[1];
-      const dx=east*kx*den,dy=southward*ky*den;
-      const here=roofKm[i],ax=Math.abs(FAR*dx),ay=Math.abs(FAR*dy);
-      let d1,d2;
-      if(ax<=1&&ay<=1){
-        // Both probes lie in one cell on most of the CPU globe. Evaluate the
-        // same bilinear polynomial at two distances from its receiver corner.
-        const ox=dx<0?(x===0?w-1:-1):(x+1===w?1-w:1),oy=dy<0?north:south;
-        const vx=roofKm[i+ox]-here,vy=roofKm[i+oy]-here;
-        const linear=ax*vx+ay*vy,cross=ax*ay*(roofKm[i+ox+oy]-here-vx-vy);
-        d2=linear+cross;d1=(NEAR/FAR)*(linear+(NEAR/FAR)*cross);
-      }else{
-        d1=(solar?sample(roofKm,w,h,x+NEAR*dx,y+NEAR*dy):rowSample(roofKm,w,x,near))-here;
-        d2=(solar?sample(roofKm,w,h,x+FAR*dx,y+FAR*dy):rowSample(roofKm,w,x,far))-here;
+      const east=solar?-sun.cosDecl*sinHA[x]:studio[0];
+      const south=solar?sl*sun.cosDecl*cosHA[x]-cl*sun.sinDecl:studio[1];
+      const horizontal=Math.max(.0001,Math.hypot(east,south)),rise=Math.max(mu,FLOOR)/horizontal;
+      const dx=east/horizontal*kx,dy=south/horizontal*ky,here=roofKm[i];
+      const low=Math.max(0,f.eyeWater?.[i]||0),lowHeight=.45+.95*low/(low+.08);
+      let surfaceShadow=0,lowShadow=0,groundShadow=0,shoulder=0;
+      for(let r=0;r<RAYS.length;r++){
+        const d=RAYS[r],height=solar?sample(roofKm,w,h,x+d*dx,y+d*dy):rowSample(roofKm,w,x,fixed[r]);
+        shoulder+=BODY_RAYS[r]*height;
+        surfaceShadow=Math.max(surfaceShadow,WEIGHTS[r]*blockage(height,here,rise,d));
+        lowShadow=Math.max(lowShadow,WEIGHTS[r]*blockage(height,lowHeight,rise,d));
+        groundShadow=Math.max(groundShadow,WEIGHTS[r]*blockage(height,0,rise,d));
       }
-      const low= Math.max(0,f.eyeWater?.[i]||0);
-      if(!here&&d1<=.60&&d2<=3.8&&!low)continue;
       const direct=solar?ramp((mu-MIN_SUN)/(FULL_SUN-MIN_SUN)):1;
-      const shade=direct*Math.max(.48*ramp((d1-.60)/4),.42*ramp((d2-3.8)/7.2));
-      const q=water[i],facing=90*(east*(water[i+(x+1===w?1-w:1)]-q)*kx+southward*(water[i+south]-q)*ky);
-      const light=.958-direct*(.15*facing/(1+Math.abs(facing))+.060*Math.max(-.45,Math.min(1,d1/3.5)))-.62*shade;
-      const ground=direct*Math.max(.34*ramp((here+d1-1.8)/6.7),.26*ramp((here+d2-5)/8));
-      const a=opacity[i],under=(1-a)*Math.max(shade,ground),highAlpha=a+under,k=i*4;
-      const lowAlpha=(1-highAlpha)*lowCloudVisibleAlpha(low),alpha=highAlpha+lowAlpha;
+      const a=opacity[i],lowCoverage=lowCloudVisibleAlpha(low),lowAlpha=(1-a)*lowCoverage;
+      const groundAlpha=(1-a)*(1-lowCoverage)*.38*direct*groundShadow,alpha=a+lowAlpha+groundAlpha;
       if(!alpha)continue;
-      const gain=255/alpha;
-      pixels[k]=(Math.min(1,light)*a+.085*under+(.80+.10*sat(mu))*lowAlpha)*gain;
-      pixels[k+1]=(Math.min(1,light+.012)*a+.125*under+(.825+.10*sat(mu))*lowAlpha)*gain;
-      pixels[k+2]=(Math.min(1,light+.024)*a+.19*under+(.85+.10*sat(mu))*lowAlpha)*gain;
+      const facing=a>.02?Math.max(0,(-gx[i]*east-gy[i]*south+mu)/Math.hypot(gx[i],gy[i],1))-Math.max(0,mu):0;
+      const body=a*a*(3-2*a),shadow=direct*surfaceShadow, cool=1+MATERIAL.coolShadow*shadow;
+      const lofty=ramp((here-4)/10),cavity=ramp((shoulder-here-.35)/4.5);
+      const light=MATERIAL.thin+(MATERIAL.body-MATERIAL.tallCloudTone*lofty)*body
+        -MATERIAL.softOcclusion*cavity*direct*body
+        +direct*.26*facing/(.35+Math.abs(facing))*(1-MATERIAL.diffuseWrap*body)
+        -.46*shadow*(MATERIAL.shadowThin-MATERIAL.shadowFill*body);
+      const lowGain=1-.60*direct*lowShadow,lightSun=.10*sat(mu),gain=255/alpha,k=i*4;
+      pixels[k]=(Math.min(1,light)*a+(.80+lightSun)*lowGain*lowAlpha+.07*groundAlpha)*gain;
+      pixels[k+1]=(Math.min(1,light+.012*cool)*a+(.825+lightSun)*lowGain*lowAlpha+.10*groundAlpha)*gain;
+      pixels[k+2]=(Math.min(1,light+.024*cool)*a+(.85+lightSun)*lowGain*lowAlpha+.14*groundAlpha)*gain;
       pixels[k+3]=255*alpha;
     }
   }

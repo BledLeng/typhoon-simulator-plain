@@ -1,6 +1,6 @@
-import {bindMarkup, say, t} from './i18n.js';
+import {bindMarkup, language, say, t} from './i18n.js';
+import {modelCalendar} from './calendar.js';
 import { ENV_CONTROLS, ENV_EVENTS, setEnvironmentValue, startEnvironmentEvent } from './environment-config.js?v=global-39';
-import { environment } from './simulation.js?v=eye-42';
 
 const groups = ['基础', '环流', '事件'];
 const eventControls = [
@@ -11,9 +11,11 @@ const specs = [...ENV_CONTROLS, ...eventControls];
 const range = s => `<label class="setting" for="env-${s.key}"><span>${s.label}<output for="env-${s.key}"></output></span>
   <input type="range" id="env-${s.key}" data-key="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}"></label>`;
 
+import {segments,dragSheet,sliders} from './interaction.js';
 export class EnvironmentEditor {
   constructor(weather) {
     this.weather = weather;
+    this.initialEnvironment = structuredClone(weather.sim.env);
     this.eventValues = {eventStrength:1, eventDuration:48};
     const el = this.element = document.querySelector('#environment-editor');
     el.innerHTML = `<header class="panel-title"><strong>环境自定义</strong><button id="editor-close" aria-label="关闭环境设置">×</button></header>
@@ -21,16 +23,30 @@ export class EnvironmentEditor {
       <div class="environment-scroll">${groups.map((g,i) => `<section id="env-page-${i}" role="tabpanel" aria-labelledby="tab-${i}">${specs.filter(s => s.group === g).map(range).join('')}
       ${i===2 ? `<div class="event-buttons">${Object.entries(ENV_EVENTS).map(([k,label]) => `<button data-event="${k}">${label}</button>`).join('')}</div>
         <p>事件作用于选中的风暴或最近的地图位置，逐渐增强、消退。</p><output id="active-events"></output><button id="clear-events">结束所有事件</button>` : ''}</section>`).join('')}
-      <p>生成倍率只调节概率；即便调到 4×，也需要适宜的环境。</p><button id="reset-environment">恢复本次随机环境</button></div>`;
+      <p id="genesis-note">生成倍率只调节概率；即便调到 4×，也需要适宜的环境。</p><button id="reset-environment">恢复本次随机环境</button></div>`;
     bindMarkup(el);
     this.controls = specs.map(spec => [spec, el.querySelector('#env-'+spec.key)]);
     const tabs = [...el.querySelectorAll('[role=tab]')];
+    const scroll=el.querySelector('.environment-scroll');
+    const offsets=tabs.map(()=>0);
+    const reduce=matchMedia('(prefers-reduced-motion:reduce)');
+    let current=-1,reveal;
     const select = index => {
+      if(current===index)return;
+      if(current>=0)offsets[current]=scroll.scrollTop;
+      reveal?.cancel();
       tabs.forEach((tab,i) => {
         tab.setAttribute('aria-selected', String(i === index)); tab.tabIndex = i === index ? 0 : -1;
         document.getElementById(tab.getAttribute('aria-controls')).hidden = i !== index;
       });
-      el.querySelector('.environment-scroll').scrollTop = 0;
+      el.querySelector('#genesis-note').hidden=index!==0;
+      scroll.scrollTop=offsets[index];
+      if(!reduce.matches&&current>=0){
+        const page=el.querySelector('#env-page-'+index);
+        reveal=page.animate([{transform:'translateX('+Math.sign(index-current)*12+'px)',opacity:.25},
+          {transform:'none',opacity:1}],{duration:245,easing:'cubic-bezier(.18,.84,.22,1)'});
+      }
+      current=index;
     };
     tabs.forEach((tab,i) => {
       tab.onclick = () => select(i);
@@ -40,6 +56,9 @@ export class EnvironmentEditor {
       };
     });
     select(0);
+    segments(el.querySelector('nav'),'[aria-selected=true]');
+    this.syncFill=sliders(el);
+    dragSheet(el,el.querySelector('header'),()=>this.show(false));
     el.addEventListener('input', ({target}) => {
       if (!target.matches('input[type=range]')) return;
       const {key} = target.dataset;
@@ -60,7 +79,7 @@ export class EnvironmentEditor {
       weather.sim.env.events = []; weather.sim.env.revision++; this.sync(); weather.invalidate();
     };
     el.querySelector('#reset-environment').onclick = () => {
-      weather.sim.env = {...environment(weather.sim.seed), revision:weather.sim.env.revision+1};
+      weather.sim.env = {...structuredClone(this.initialEnvironment),revision:weather.sim.env.revision+1};
       this.sync(); weather.updateUI(); weather.invalidate();
     };
     this.sync();
@@ -80,13 +99,19 @@ export class EnvironmentEditor {
     const {env,hours} = this.weather.sim;
     this.controls.forEach(([s,input]) => {
       const v = this.eventValues[s.key] ?? env[s.key];
-      input.value = v;
-      const text = Number(v.toFixed(2))+t(s.unit);
-      input.setAttribute('aria-valuetext',text);
-      input.labels[0].querySelector('output').textContent = text;
+      if(input.valueAsNumber!==v)input.value = v;
+      const text = s.key === 'seasonDay'
+        ? modelCalendar(v, 0, this.weather.southernView, language).label
+        : Number(v.toFixed(2))+t(s.unit);
+      if(input.getAttribute('aria-valuetext')!==text){
+        input.setAttribute('aria-valuetext',text);
+        input.labels[0].querySelector('output').textContent=text;
+      }
     });
-    this.element.querySelector('#active-events').textContent = (env.events||[]).filter(e => e.start+e.duration>hours)
+    this.syncFill();
+    const active=(env.events||[]).filter(e=>e.start+e.duration>hours);
+    this.element.querySelector('#clear-events').disabled=!active.length;
+    this.element.querySelector('#active-events').textContent = active
       .map(e => `${t(ENV_EVENTS[e.type])} ${e.intensity}× · ${say("剩余 ","")}${Math.ceil(e.start+e.duration-hours)}${say("h"," h left")}`) .join(say('；','; ')) || t('暂无事件');
-    document.querySelector('#genesis-rate').textContent = say('生成概率 ','Genesis ')+env.genesisMultiplier+'×';
   }
 }

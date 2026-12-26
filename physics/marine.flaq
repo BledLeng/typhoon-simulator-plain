@@ -26,6 +26,22 @@ func marineTarget(vapor: Double, water: Double, saturation: Double, activity: Do
   return max(0, excess) + partial * partial / (4 * span)
 }
 
+// Trade cumulus: a small fraction of lifted marine parcels can cross
+// saturation even with an unsaturated column mean. The deficit reduction
+// represents cooling with ascent, not imported water. This target competes
+// with (never adds to) resolved condensation and cannot seed deep convection.
+func shallowTarget(vapor: Double, water: Double, saturation: Double, speed: Double, buoyancy: Double, activity: Double, uplift: Double, descent: Double) -> Double {
+  let mixing = min(1,max(0,speed-9)/33)
+  let thermal = min(1,max(0,buoyancy+0.2)/2.8)
+  let response = (0.65+0.35*activity)/(1+6*descent)
+  let cooling = min(0.53,0.13+0.20*thermal+0.23*mixing+min(0.1,max(0,uplift)))
+  let excess = max(0,vapor+water-saturation*(1-cooling*response))
+  // Strong mixing disrupts shallow plumes; the deeply saturated part of
+  // the inner core is resolved by marineTarget, not an extra liquid floor.
+  let fraction = mixing*response*activity*activity/(1+max(0,speed-54)/22)
+  return min(0.115,excess*0.047)*fraction
+}
+
 func condensation(vapor: Double, resolved: Double, water: Double, target: Double, rate: Double) -> Double {
   return min(vapor, max(resolved, target - water)) * rate
 }

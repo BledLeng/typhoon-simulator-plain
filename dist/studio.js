@@ -1,0 +1,362 @@
+import {say,language} from './i18n.js';
+import {Mods,parseMod,modes,rates} from './mods.js';
+import {png,loopPNG} from './loop-png.js';
+import {observationTimeline} from './observation-time.js';
+import {showSaves} from './saves.js';
+import {readSave} from './save-store.js';
+import {pathOf,trackMap} from './storm-history.js';
+import {segments,dragSheet,sliders} from './interaction.js';
+import {bindViewer} from './plate-viewer.js';
+
+const $=id=>document.getElementById(id);
+const home=$('home'),sheet=$('studio'),body=sheet.querySelector('.studio-body');
+const entry=$('storm-mods'),file=$('mod-file');
+const studioNote=sheet.querySelector('output');
+dragSheet(sheet,sheet.querySelector('header'),()=>sheet.close());
+const display=mod=>say(mod.name,mod.nameEn||mod.name);
+const msg=text=>{(sheet.open?studioNote:home.querySelector('output')).textContent=text};
+const btn=(text,fn,cls='')=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn,className:cls});
+function save(blob,name){
+  const link=Object.assign(document.createElement('a'),{download:name,href:URL.createObjectURL(blob)});
+  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+function showSheet(name,cls=''){
+  body.replaceChildren();studioNote.textContent='';
+  $('studio-title').textContent=name;
+  sheet.className=cls;sheet.showModal();sheet.scrollTop=0;
+}
+let game,lib,active,started=false,inspected,paths;
+const direct=new URLSearchParams(location.search).get('case')==='pacific';
+export const blocked=()=>home.open||sheet.open;
+function sync(){
+  if(!game)return;
+  game.previousTime=null;
+  game.clouds.enableArchive(!!lib?.items.size);
+  game.invalidate();
+}
+function localize(){
+  for(const node of home.querySelectorAll('[data-en]'))node.textContent=say(node.dataset.zh,node.dataset.en);
+  $('play-game').querySelector('span').textContent=started?say('继续模拟','Resume'):say('开始模拟','Start');
+  $('home-language').textContent=say('English','中文');
+  $('studio-close').ariaLabel=say('关闭','Close');
+  $('open-home').ariaLabel=say('主菜单','Main menu');
+  inspected=undefined;
+}
+export function openHome(){
+  localize();home.querySelector('output').textContent='';
+  home.showModal();sync();
+}
+export function attachStudio(weather,land,coast,view){
+  game=weather;paths=[land,coast];sync();
+  $('manage-saves').disabled=false;
+  $('manage-saves').onclick=async()=>{
+    await ready;
+    if(!home.open||sheet.open)return;
+    showSheet(say('存档','Saved simulations'),'saves');
+    showSaves({game,started,view,sheet,body,msg,loaded(){
+      inspected=undefined;started=true;sheet.close();home.close();
+    }});
+  };
+}
+export function stormActions(s){
+  const id=s?.id||null;
+  if(inspected===id)return;
+  inspected=id;
+  entry.replaceChildren();entry.hidden=!id||!lib?.items.size;
+  if(!entry.hidden){
+    for(const mod of lib.items.values()){
+      const item=btn(display(mod),()=>openPlate(mod,id));
+      const arrow=document.createElement('span');arrow.textContent='›';item.append(arrow);entry.append(item);
+    }
+  }
+}
+$('home-language').onclick=()=>{$('language-toggle').click();localize()};
+$('open-home').onclick=openHome;
+$('play-game').onclick=()=>{started=true;home.close()};
+home.oncancel=e=>{if(!started)e.preventDefault()};
+home.onclose=()=>{if(!home.open){sync();$('map').focus({preventScroll:true})}};
+$('studio-close').onclick=()=>sheet.close();
+sheet.oncancel=e=>{if(sheet.hasAttribute('aria-busy'))e.preventDefault()};
+sheet.onclose=()=>{
+  // WebKit may deliver a previous close event after the next sheet opened.
+  // Do not discard freshly populated save slots or abort the next session.
+  if(sheet.open)return;
+  active?.abort();active=null;sync();
+  // The custom sheet can still be leaving the top layer. Keep its content
+  // until the last painted frame. A reopen replaces it synchronously.
+  const leaving=sheet.getAnimations().map(a=>a.finished);
+  Promise.allSettled(leaving).then(()=>{if(!sheet.open)body.replaceChildren()});
+};
+if(direct)started=true;
+else openHome();
+const ready=fetch(new URL('./official-satellite.tmod',import.meta.url))
+  .then(r=>r.text()).then(text=>{
+    lib=new Mods(parseMod(text));inspected=undefined;sync();
+  }).catch(()=>msg(say('插件目录不可用，请重新加载。','Cannot load plugins. Reload to retry.')));
+function changed(ok,text){
+  inspected=undefined;sync();
+  if(sheet.open)manager();
+  msg(ok?text:say('存储不可用，仅在本次游戏生效。','Storage unavailable. Change applies to this session only.'));
+}
+function manager(){
+  body.replaceChildren();
+  for(const mod of lib.items.values()){
+    const row=document.createElement('div');row.className='mod-row';
+    const desc=document.createElement('div'),title=document.createElement('strong'),source=document.createElement('small');
+    title.textContent=display(mod);
+    source.textContent=mod===lib.official?say('Circling 官方 · 卫星云图','Official · Circling'):mod.id;
+    desc.append(title,source);
+    const del=btn(say('删除','Remove'),()=>{
+      const cancel=btn(say('取消','Cancel'),manager);
+      row.replaceChildren(desc,cancel,btn(say('确认删除','Confirm removal'),()=>{
+        changed(lib.remove(mod.id),say('已删除。','Removed.'));
+      },'remove'));
+      cancel.focus();
+    },'remove');
+    row.append(desc,btn(say('导出','Export'),()=>save(new Blob([JSON.stringify(mod,null,2)],{type:'application/octet-stream'}),mod.id+'.tmod')),del);
+    body.append(row);
+  }
+  const actions=document.createElement('div');actions.className='mod-tools';
+  actions.append(btn(say('添加插件','Add plugin'),()=>file.click(),'primary'));
+  if(!lib.items.has(lib.official.id))actions.append(btn(say('恢复官方插件','Restore official plugin'),()=>{
+    try{changed(lib.add(lib.official),say('已恢复。','Restored.'))}catch{msg(say('插件已满。','Plugin limit reached.'))}
+  }));
+  const info=document.createElement('small');
+  info.textContent=say('支持 .tmod 卫星图插件，仅在此设备保存。','Supports .tmod satellite plugins. Saved on this device.');
+  body.append(actions,info);
+}
+$('manage-mods').onclick=async()=>{
+  await ready;if(!lib||!home.open)return;
+  showSheet(say('管理插件','Manage plugins'));manager();
+};
+$('add-mod').onclick=()=>file.click();
+file.onchange=async()=>{
+  const f=file.files[0];file.value='';if(!f)return;
+  await ready;
+  try{
+    if(!/\.tmod$/i.test(f.name)||f.size>16384)throw Error('format');
+    const mod=parseMod(await f.text());
+    changed(lib.add(mod),say('已添加：','Added: ')+display(mod));
+  }catch(e){
+    msg(e.message==='exists'?say('此插件已安装。','Already installed.'):
+      e.message==='limit'?say('最多安装 12 个插件。','Up to 12 plugins.'):
+      say('无法添加。请检查 .tmod 格式或版本。','Check the .tmod file format and version.'));
+  }
+};
+
+export async function openTrack(id,slot){
+  if(sheet.open)return;
+  active=new AbortController();
+  const {signal}=active;
+  showSheet(say('历史路径','Storm track'),'track');sync();
+  msg(say('正在读取路径…','Loading track…'));
+  try{
+    await ready;
+    if(signal.aborted)return;
+    const saved=slot?await readSave(slot):null;
+    if(signal.aborted)return;
+    const state=saved?.simulation.state||game.sim;
+    const s=state.completed.find(v=>v.id===id)||state.systems.find(v=>v.id===id);
+    if(!s)throw Error('Missing storm');
+    const track=pathOf(s);
+    const frames=slot?saved.atmosphere.history?.get(id)?.frames||[]:await game.clouds.observations(s,true);
+    if(signal.aborted)return;
+    const name=[s.trackCode,s.stormName].filter(Boolean).join(' ')||'#'+id;
+    $('studio-title').textContent=name+' · '+say('历史路径','Storm track');
+    const peak=Math.round((s.peakWind??s.wind)*3.6/1.852);
+    const low=(s.minimumPressure??s.pressure).toFixed(1);
+    body.innerHTML='<small></small><canvas id="history-map"></canvas><div class="history-date"><strong></strong><span></span></div><input type="range" id="history-time" step="1" min="0"><div id="history-tools"></div>';
+    body.querySelector('small').textContent=(slot?.name||say('本局','This run'))+'   ·   '+
+      say('峰值 ','Peak ')+peak+' kt   ·   '+say('最低气压 ','Min ')+low+' hPa';
+    const bar=$('history-time'),tools=$('history-tools'),sample=frames.length?frames:
+      track.map(([lon,lat,wind,hour,pressure])=>({storm:{lon,lat,wind,pressure},hour}));
+    bar.max=Math.max(0,sample.length-1);bar.hidden=sample.length<2;
+    bar.setAttribute('aria-label',say('路径时刻','Track time'));
+    const canvas=$('history-map');
+    canvas.setAttribute('aria-label',say('模拟路径及选中时刻的位置','Simulated track and selected position'));
+    const render=trackMap(canvas,track,sample,paths,i=>{bar.value=i;paint()});
+    const paint=()=>{
+      const i=bar.valueAsNumber,f=sample[i];
+      if(!f)return;
+      render(i);
+      const m=Math.round(f.hour*60);
+      const time=Number.isFinite(m)?say('第 '+(1+Math.floor(m/1440))+' 天','Day '+(1+Math.floor(m/1440)))+
+        '   '+String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0'):'#'+(i+1);
+      const reading=Math.round(f.storm.wind*3.6/1.852)+' kt'+(Number.isFinite(f.storm.pressure)?'   ·   '+f.storm.pressure.toFixed(1)+' hPa':'');
+      body.querySelector('strong').textContent=time;
+      body.querySelector('.history-date span').textContent=reading;
+      bar.setAttribute('aria-valuetext',time+' · '+reading);
+    };
+    let best=0;
+    for(let i=1;i<sample.length;i++)if(sample[i].storm.wind>sample[best].storm.wind)best=i;
+    bar.value=best;bar.oninput=paint;paint();
+    if(frames.length&&lib?.items.size){
+      for(const mod of lib.items.values()){
+        const button=btn(mod.id==='circling.satellite'?say('生成卫星云图','Generate satellite image'):display(mod),
+          ()=>openPlate(mod,id,{storm:s,frames,index:bar.valueAsNumber}),'primary');
+        tools.append(button);
+      }
+    }
+    msg(!track.length?say('这份旧存档没有保留路径。','Track not recorded in this save.'):
+      !frames.length?say('仅存路径，没有可用的历史云图。','Track only. No satellite frames retained.'):
+      !lib?.items.size?say('请先添加卫星云图插件。','Add a satellite plugin to export.'):
+      say('已保留 '+frames.length+' 个观测时刻，可点选路径。',frames.length+' observations. Select a point on the track.'));
+  }catch{
+    if(!signal.aborted)msg(say('无法读取这条历史记录。','Could not read this record.'));
+  }
+}
+
+async function openPlate(mod,id,history=null){
+  const s=history?.storm??game.sim.systems.find(s=>s.id===id);
+  if(!s||(!history&&sheet.open))return;
+  if(history)active?.abort();
+  active=new AbortController();
+  const {signal}=active;
+  showSheet(display(mod),'plates');sync();
+  msg(say('已暂停 · 正在读取云场…','Paused · Reading observations…'));
+  try{
+    const [{Plates,suggested},observations]=await Promise.all([import('./plates.js'),history?.frames??game.clouds.observations(s)]);
+    if(signal.aborted)return;
+    const frames=observationTimeline(observations,!!history);
+    const plates=new Plates(frames,mod.extent,...paths);
+    const title=[s.trackCode,s.stormName].filter(Boolean).join(' ');
+    if(title)$('studio-title').textContent=title+' · '+say('卫星云图','Satellite');
+    signal.addEventListener('abort',()=>plates.destroy(),{once:true});
+    body.innerHTML='<div class="plate-grid"><button type="button" class="plate-preview"></button><aside>'+
+      '<div class="choices"></div><div class="field"><div class="row"><label for="obs-time">'+say('活动周期','Storm lifetime')+
+      '</label><output id="obs-hour"></output></div>'+
+      '<div class="transport"><button id="obs-play"></button><input id="obs-time" type="range" min="0" step="1">'+
+      '<select id="obs-rate" aria-label="'+say('帧率','Frame rate')+'"></select></div></div>'+
+      '<div class="field"><div class="row"><strong>'+say('参考风压','Advisory values')+'</strong><button id="auto-values">'+say('自动填写','Auto-fill')+'</button></div>'+
+      '<div class="inputs"><label>'+say('风速','Wind')+' · kt<input id="obs-wind" required type="number" min="0" step="0.1"></label>'+
+      '<label>'+say('气压','Pressure')+' · mb<input id="obs-pressure" required type="number" min="0.1" step="0.1"></label></div></div>'+
+      '<small id="obs-note"></small><div class="exports"><button class="primary" id="save-image">'+say('保存图片','Save image')+' · PNG</button>'+
+      '<button id="save-loop">'+say('导出动图','Animation')+' · APNG</button></div></aside></div>';
+    let caption;
+    bindViewer(body.querySelector('.plate-preview'),plates.canvas,stop,signal,()=>caption);
+    const time=$('obs-time'),wind=$('obs-wind'),pressure=$('obs-pressure'),rate=$('obs-rate');
+    const play=$('obs-play'),animation=$('save-loop'),saveImage=$('save-image'),auto=$('auto-values');
+    const last=frames.length-1;
+    let layer=mod.products.includes(game.clouds.layer)?game.clouds.layer:mod.products[0],timer=0,manual=null;
+    time.max=last;time.value=history?.index??last;
+    const syncTime=sliders(body,signal);
+    for(const fps of rates)rate.add(new Option(fps+' fps',fps,false,fps===mod.fps));
+    const buttons=mod.products.map(key=>{
+      const b=btn(say(...modes[key]),()=>{layer=key;paint(false)});
+      body.querySelector('.choices').append(b);return b;
+    });
+    segments(body.querySelector('.choices'),'[aria-pressed=true]',signal);
+    function paint(fill=true){
+      syncTime();
+      const i=time.valueAsNumber,f=frames[i],v=suggested(f);
+      buttons.forEach((b,k)=>b.setAttribute('aria-pressed',layer===mod.products[k]));
+      const minutes=Math.round(f.storm.age*60);
+      const elapsed='T+'+Math.floor(minutes/60)+':'+String(minutes%60).padStart(2,'0');
+      const label=elapsed+' · '+(i+1)+' / '+frames.length;
+      $('obs-hour').textContent=label;time.setAttribute('aria-valuetext',label);
+      if(fill){wind.value=v.wind;pressure.value=v.pressure;manual=null}
+      auto.setAttribute('aria-pressed',!manual);
+      const valid=wind.validity.valid&&pressure.validity.valid;
+      saveImage.disabled=!valid;
+      if(valid){
+        plates.draw(i,layer,manual);
+        caption={title:[f.storm.trackCode,f.storm.stormName].filter(Boolean).join(' ')||display(mod),
+          subtitle:say(...modes[layer])+' · '+elapsed,
+          wind:wind.value,pressure:pressure.value,manual:!!manual};
+      }
+      $('obs-note').textContent=manual?say('手填值仅标注这张图片。','Edits label this still only.'):'';
+    }
+    function stop(){
+      cancelAnimationFrame(timer);timer=0;
+      play.classList.remove('playing');
+      play.textContent=say('播放','Play');
+    }
+    function start(){
+      const delay=1000/Number(rate.value);
+      let next=performance.now()+delay;
+      if(time.valueAsNumber===last){time.value=0;paint()}
+      play.classList.add('playing');play.textContent=say('暂停','Pause');
+      const tick=now=>{
+        if(signal.aborted)return;
+        if(now>=next){
+          time.stepUp();
+          paint();
+          if(time.valueAsNumber===last){stop();return}
+          next+=delay;
+          if(next<=now)next=now+delay;
+        }
+        timer=requestAnimationFrame(tick);
+      };
+      timer=requestAnimationFrame(tick);
+    }
+    signal.addEventListener('abort',stop,{once:true});
+    play.onclick=()=>timer?stop():start();
+    // The native thumb follows the pointer. Multiple input events between
+    // screen refreshes only need one scan. Flush the exact frame on release.
+    let scrub=null,queued=0;
+    function seek(){
+      if(queued)cancelAnimationFrame(queued);
+      queued=0;paint();
+    }
+    time.onpointerdown=e=>{if(e.isPrimary&&e.button===0){stop();scrub=e.pointerId}};
+    function endScrub(e){
+      if(e.pointerId!==scrub)return;
+      scrub=null;
+      if(queued)seek();
+    }
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])
+      window.addEventListener(type,endScrub,{capture:true,signal});
+    signal.addEventListener('abort',()=>cancelAnimationFrame(queued),{once:true});
+    time.oninput=()=>{
+      if(scrub===null){stop();seek()}
+      else if(!queued)queued=requestAnimationFrame(seek);
+    };
+    auto.onclick=()=>{stop();seek()};
+    wind.onfocus=pressure.onfocus=stop;
+    wind.oninput=pressure.oninput=()=>{
+      manual={wind:wind.valueAsNumber,pressure:pressure.valueAsNumber};
+      paint(false);
+    };
+    rate.onchange=()=>{if(timer){stop();start()}};
+    const base=()=>'Circling-'+(s.trackCode||s.id)+'-'+layer;
+    saveImage.onclick=async()=>{
+      stop();
+      try{
+        const name=base()+'-T'+frames[time.valueAsNumber].storm.age.toFixed(2)+'.png';
+        const blob=await png(plates.canvas);
+        if(!signal.aborted)save(blob,name);
+      }catch{if(!signal.aborted)msg(say('保存失败。','Could not save image.'))}
+    };
+    animation.onclick=async()=>{
+      stop();
+      const count=frames.length,fps=Number(rate.value);
+      const target=document.createElement('canvas');
+      target.width=plates.canvas.width;target.height=plates.canvas.height;
+      const previous=studioNote.textContent;
+      const controls=[...body.querySelectorAll('button,select,input')];
+      controls.forEach(el=>el.disabled=true);
+      try{
+        const data=await loopPNG(count,fps,i=>{
+          msg(say('正在生成动图 ','Encoding ')+(i+1)+' / '+count);
+          return plates.draw(i,layer,null,target);
+        },signal);
+        if(!signal.aborted)save(data,base()+'-'+fps+'fps.png');
+      }catch{if(!signal.aborted)msg(say('导出失败。','Export failed.'));return}
+      finally{
+        if(!signal.aborted){
+          controls.forEach(el=>el.disabled=false);
+          saveImage.disabled=!wind.validity.valid||!pressure.validity.valid;
+        }
+      }
+      if(!signal.aborted)msg(previous);
+    };
+    stop();paint();
+    time.disabled=play.disabled=animation.disabled=rate.disabled=!last;
+    msg(history?say('历史观测 · 仅保留的时刻','History · Retained observations only'):
+      last?'':say('目前只有一帧。继续模拟半小时后可导出动图。','Only one observation. Play for half a simulated hour to record more.'));
+  }catch(e){
+    if(!signal.aborted){
+      console.error(e);msg(say('无法读取云场，请关闭后重试。','Cannot load observations. Close and retry.'));
+    }
+  }
+}

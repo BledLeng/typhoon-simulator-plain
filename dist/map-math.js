@@ -69,6 +69,25 @@ export function zoomAt(camera, width, height, scale, x, y) {
   return { x: anchor.x - (x - width / 2) / scale, y: anchor.y - (y - height / 2) / scale, scale };
 }
 
+// Screen-space momentum for the map camera (not page scrolling). Retain
+// approximately the last 45 ms of the gesture regardless of device poll rate.
+export function dragVelocity(v,from,to,time){
+  const dt=time-v.at;
+  if(dt<=0)return;
+  const old=Math.exp(-dt/45),gain=(1-old)/dt;
+  v.x=old*v.x+gain*(to.x-from.x);
+  v.y=old*v.y+gain*(to.y-from.y);
+  v.at=time;
+}
+export function coastTarget(v,now,camera,extent){
+  const speed=Math.hypot(v.x,v.y)*Math.exp(-Math.max(0,now-v.at)/30);
+  if(speed<.105||now-v.at>=85)return null;
+  const tau=v.touch?142:88;
+  const distance=Math.min(extent*.43,speed*tau);
+  const scale=distance/(camera.scale*Math.hypot(v.x,v.y));
+  return {tau,to:{...camera,x:camera.x-scale*v.x,y:camera.y-scale*v.y}};
+}
+
 export function formatCoordinate(longitude, latitude) {
   longitude = normalizeLongitude(longitude);
   const longitudeLabel = `${Math.abs(longitude).toFixed(2)}°${longitude < 0 ? 'W' : 'E'}`;

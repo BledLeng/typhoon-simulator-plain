@@ -1,0 +1,127 @@
+import {project} from './map-math.js';
+import {observeIR} from './infrared-archive.js';
+import {thermalColumns,visibleChannels,cropChannels} from './cloud-sampling.js';
+import {visibleSystem,isHighLatitudeSystem} from './simulation.js?v=eye-42';
+import {circulationRadius} from './wind-rings.js?v=eye-42';
+
+// Store solved columns, not pictures. A bounded per-session archive keeps
+// birth and recent observations, thinning old intervals under memory pressure.
+export const SIDE=72;
+const rad=Math.PI/180;
+function snapshot(f,s,nest,hour,observer,queue,profiles,channels){
+  const center=project(s.lon,s.lat), radius=circulationRadius(s);
+  const span=Math.min(5.8,Math.max(2400,radius*3.5)*1.85/(6371*Math.cos(s.lat*rad)));
+  const sky=new Uint8ClampedArray(SIDE*SIDE*8), e=f.envFields;
+  for(let y=0,k=0;y<SIDE;y++){
+    const row=Math.max(0,Math.min(f.height-1.001,(center.y+((y+.5)/SIDE-.5)*span-f.top)/f.dy-.5));
+    const y0=Math.floor(row),fy=row-y0;
+    for(let x=0;x<SIDE;x++,k+=8){
+      const u=(center.x+((x+.5)/SIDE-.5)*span)/(2*Math.PI)+.5;
+      const tx=(u-Math.floor(u))*f.width-.5,ix=Math.floor(tx),fx=tx-ix;
+      const i=y0*f.width+(ix+f.width)%f.width,j=y0*f.width+(ix+1)%f.width;
+      const value=a=>((1-fx)*a[i]+fx*a[j])*(1-fy)+((1-fx)*a[i+f.width]+fx*a[j+f.width])*fy;
+      sky[k]=Math.sqrt(value(f.water)+(f.upperCloud?value(f.upperCloud.ice):0))*64;
+      sky[k+1]=Math.sqrt(value(f.convection))*64;
+      const temperature=value(f.temperature);
+      sky[k+2]=2*temperature+140;
+      sky[k+3]=2*(value(f.land)>.5?value(f.soilHeat):value(e.sst)-value(f.seaCooling))+140;
+      sky[k+4]=value(f.u)+value(e.upperU)+128; sky[k+5]=value(f.v)+value(e.upperV)+128;
+      sky[k+6]=160*value(f.vapor)/(3.8*Math.exp(.059*temperature));
+      sky[k+7]=f.upperCloud?Math.sqrt(value(f.upperCloud.ice))*96:0;
+    }
+  }
+  let mesh=null;
+  if(nest){
+    const data=new Uint8ClampedArray(nest.n*4);
+    for(let i=0,j=0;i<nest.n;i++,j+=4){
+      data[j]=Math.sqrt(nest.water[i])*64;
+      data[j+1]=Math.sqrt(nest.eyeWater?.[i]||0)*120;
+      data[j+2]=Math.sqrt(nest.convection[i])*64;
+      data[j+3]=2*nest.temperature[i]+140;
+    }
+    mesh={data,bounds:{...nest.bounds},top:nest.top,bottom:nest.bottom,weight:nest.detailWeight??1};
+  }
+  const {id,age,lon,lat,wind,pressure,kind,rotation,eye,organization,coreRadius,eyeBand,eyewallCycle,trackCode,stormName}=s;
+  const storm={id,age,lon,lat,wind,pressure,kind,rotation,eye,organization,coreRadius,eyeBand,eyewallCycle:eyewallCycle&&{...eyewallCycle},trackCode,stormName,radius:s.radius};
+  const ir=observer?observeIR(observer,f,center,span,queue,profiles):null;
+  if(ir?.light&&channels)ir.aux=cropChannels(f,channels,ir,center);
+  return {storm,hour,radius,span,sky,mesh,ir,iceChannel:true,seed:f.seed};
+}
+const size=frame=>frame.sky.byteLength+(frame.mesh?.data.byteLength||0)+(frame.ir?.samples.byteLength||0)
+  +(frame.ir?.light?.byteLength||0)+(frame.ir?.aux?.pixels.byteLength||0)
+  +(frame.ir?.profiles?.length||0)*64*64*4;
+export class CloudArchive{
+  entries=new Map();
+  pending=[];
+  // GPU reads overlap presentation and the next solver step. Never serialize
+  // queue objects or expose a partially read exposure to the studio.
+  finish(){
+    for(const read of this.pending)read();
+    this.pending.length=0;
+  }
+  record(field,details,systems,hour,observer,profiles,channels){
+    this.finish();
+    this.retire(systems);
+    for(const s of systems){
+      if(!visibleSystem(s)||isHighLatitudeSystem(s))continue;
+      if(!this.entries.has(s.id))this.entries.set(s.id,{step:.5,frames:[]});
+      const {frames,step}=this.entries.get(s.id);
+      if(frames.length&&hour-frames.at(-1).hour<step-1e-6)continue;
+      if(observer?.gl)profiles??=thermalColumns(field,details,systems,observer.width,observer.height);
+      if(observer?.gl)channels??=visibleChannels(field,details,systems,observer.windData);
+      frames.push(snapshot(field,s,details.patches.get(s.id),hour,observer,this.pending,profiles,channels));
+    }
+    let live=0;
+    for(const e of this.entries.values())if(!e.retired)live++;
+    const max=Math.max(2,Math.floor(320/Math.max(1,live)));
+    const budget=80*1024*1024/Math.max(1,live);
+    for(const entry of this.entries.values()){
+      if(entry.retired)continue;
+      while(entry.frames.length>max||entry.frames.length>2&&entry.frames.reduce((n,f)=>n+size(f),0)>budget){
+        entry.frames=entry.frames.filter((_,i)=>i%2===0);
+        entry.step*=2;
+      }
+    }
+  }
+  retire(systems){
+    let total=0;
+    for(const [id,e] of this.entries){
+      if(!e.retired&&!systems.some(s=>s.id===id)){
+        const frames=e.frames;
+        if(!frames.length){this.entries.delete(id);continue}
+        // Preserve whole observations, not today's weather at a past location.
+        const keep=new Set([frames.reduce((a,b)=>b.storm.wind>a.storm.wind?b:a)]);
+        for(let i=0;i<=6;i++)keep.add(frames[Math.round(i*(frames.length-1)/6)]);
+        e.frames=frames.filter(f=>keep.has(f));e.retired=true;
+        e.bytes=e.frames.reduce((sum,f)=>sum+size(f),0);
+        e.end=e.frames.at(-1).hour;
+      }
+      if(e.retired)total+=e.bytes;
+    }
+    const cap=48*1024*1024;
+    if(total<=cap)return;
+    const oldest=[...this.entries].filter(([,e])=>e.retired).sort((a,b)=>a[1].end-b[1].end);
+    for(const [,e] of oldest){
+      const peak=e.frames.reduce((a,b)=>b.storm.wind>a.storm.wind?b:a);
+      total-=e.bytes-size(peak);e.frames=[peak];e.bytes=size(peak);
+      if(total<=cap)return;
+    }
+    for(const [id,e] of oldest){
+      this.entries.delete(id);total-=e.bytes;
+      if(total<=cap)break;
+    }
+  }
+  past(id){
+    this.finish();
+    return this.entries.get(id)?.frames.slice()||[];
+  }
+  read(field,details,system,hour,observer){
+    this.finish();
+    const frames=[...(this.entries.get(system.id)?.frames||[])];
+    if(frames.length&&hour-frames.at(-1).hour<.02)frames.pop();
+    const profiles=observer?.gl?thermalColumns(field,details,observer.storms||[system],observer.width,observer.height):null;
+    const channels=observer?.gl?visibleChannels(field,details,observer.storms||[system],observer.windData):null;
+    frames.push(snapshot(field,system,details.patches.get(system.id),hour,observer,null,profiles,channels));
+    return frames;
+  }
+}

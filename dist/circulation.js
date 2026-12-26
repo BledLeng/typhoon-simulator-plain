@@ -21,6 +21,43 @@ function synopticNoise(seed, channel, hours, interval) {
   return at(i) * (1 - blend) + at(i + 1) * blend;
 }
 
+// Reduced-order WNP lower-tropospheric flow, not an observed trough line.
+// Winds in km/h. A shear line to the west joins the trade-wind confluence
+// near the eastern end. Neither the axis nor a wave spawns a storm directly.
+export function pacificMonsoon(env, lon, lat, hours, season, strength, high) {
+  if (lon <= 94 || lon >= 192 || lat <= 0 || lat >= 32 || strength <= 0) return null;
+  const m = circulationState(env, hours).monsoon;
+  const blend = smooth(94, 111, lon) * (1 - smooth(166, 192, lon))
+    * smooth(0, 5, lat) * (1 - smooth(23, 32, lat));
+  const summer = smooth(-.6, .85, season);
+  const phase = m.envelope + (lon - 130) * .044;
+  const active = .5 + .5 * Math.cos(phase);
+  const east = 134 + 14 * summer + 7 * env.enso + m.extent + 9 * active;
+  const jet = 1 - smooth(east - 14, east + 6, lon);
+  const wave = m.disturbance + (lon - 130) * .212;
+  const axis = 9 + 6 * summer - .118 * (lon - 120) + m.latitude
+    + 1.9 * Math.sin(phase) + .95 * Math.sin(wave) - high * 2.2;
+  const y = lat - axis;
+  const force = strength * (.14 + .86 * summer) * (.63 + .58 * active)
+    * m.surge * (1 - .35 * Math.min(1, high));
+  const band = Math.exp(-(y * y) / 35);
+  const tip = Math.exp(-(((lon - east + 4) / 9) ** 2));
+  const west = force * jet * Math.exp(-(((y + 4) / 5.5) ** 2));
+  const north = force * jet * Math.exp(-(((y - 4) / 4.6) ** 2));
+  const packet = force * band * (.41 * jet + .59 * tip);
+  const peak = .5 + .5 * Math.cos(wave);
+  return {
+    // Outside the shear zone leave the broad trade circulation intact.
+    // A localized surge does not reverse flow across the whole basin.
+    blend: blend * (1 - smooth(1.5, 7.5, y)) * (1 - smooth(6, 17, lon - east)),
+    backgroundScale: 1 - blend * .85 * (1 - summer),
+    u: 1.72 * west - .43 * north - .48 * packet * Math.sin(wave),
+    v: .68 * west - .33 * north + .55 * packet * Math.sin(wave),
+    trough: Math.min(1.55, band * force * (.077 * jet + .049 * tip) * (.76 + .46 * peak)),
+    moisture: packet * (peak - .48) * 1.25,
+  };
+}
+
 export function circulationState(env, hours) {
   const old = cache.get(env);
   if (old?.hours === hours && old.revision === env.revision) return old;
@@ -84,7 +121,18 @@ export function circulationState(env, hours) {
       coupling: strength * (.8 + .2 * Math.sin((hours - 96) / 180 + phase)),
     });
   }
-  const state = { hours, revision: env.revision, ridges, poles, troughs, belts };
+  // A slow active/break envelope and faster westward waves share one
+  // realization across all columns, storms and the atmospheric worker.
+  const days = hours / 24;
+  const variability = (i, period) => synopticNoise(env.seed ?? 0, 220 + i, hours, period);
+  const monsoon = {
+    latitude: 2.3 * variability(0, 146),
+    extent: 8 * variability(1, 204),
+    surge: 1 + .28 * variability(2, 78),
+    envelope: phase - days * (2 * Math.PI / 39),
+    disturbance: phase * 3 + days * (2 * Math.PI / 5.2) + .78 * variability(3, 66),
+  };
+  const state = { hours, revision: env.revision, ridges, poles, troughs, belts, monsoon };
   cache.set(env, state);
   return state;
 }

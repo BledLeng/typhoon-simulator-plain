@@ -1,10 +1,12 @@
 // One global satellite observation mesh, including clear air. A cyclone can
 // force wind/ascent in this mesh, but it cannot supply an image or erase a tile.
 import {radiusOfMaximumWind} from './simulation.js?v=eye-42';
-import {scaleRGBA} from './satellite-scales.js?v=eye-low-44';
+import {scanRows} from './cloud-sampling.js';
+import {enhancementTexture} from './satellite-scales.js?v=ott-magenta-48';
 import {solarPosition,TWILIGHT_SINE} from './day-night.js?v=global-39';
-import {cloudShadowGLSL,studioLightGLSL} from './cloud-shadow.js';
+import {cloudShadowGLSL,studioLightGLSL} from './cloud-shadow.js?v=cloud-material-49';
 import {random} from './simulation.js?v=eye-42';
+import {cloudThermodynamicsGLSL} from './cloud-thermodynamics.js?v=cold-towers-52';
 
 const vertex=`#version 300 es
 out vec2 uv;
@@ -30,17 +32,35 @@ void main(){
  float c=smoothNoise(p*vec2(6.,7.)+vec2(.71,.14));
  outp=vec4(.57*a+.32*b+.11*c,0.,0.,1.);
 }`;
-const dynamics=head+`
+// Predictor, reverse error and donor limits must all trace the same path.
+// A straight 30-minute departure can jump from the eyewall into a dry slot.
+const trajectory=`
+vec2 boundPoint(vec2 p){return vec2(fract(p.x),clamp(p.y,0.,1.));}
+float turning(vec2 flow,vec2 km){
+ // Half the local curl is the angular speed of a parcel. Obtain its
+ // rotational part from adjacent shader invocations, not extra wind reads.
+ vec2 metricInv=vec2(textureSize(history,0))/km;
+ return .5*(dFdx(flow.y)*metricInv.x-dFdy(flow.x)*metricInv.y);
+}
+vec2 trace(vec2 p,vec2 flow,float spin,vec2 km,float interval){
+ // Implicit midpoint on the rotational component (Cayley step).
+ // For rigid rotation this preserves radius even across a large turn.
+ float k=.5*interval*spin;
+ vec2 chord=(flow+k*vec2(-flow.y,flow.x))/(1.+k*k);
+ return boundPoint(p+interval*chord/km);
+}`;
+const dynamics=head+trajectory+`
 uniform sampler2D prediction;
 void main(){
  vec4 b=texture(field,uv),m=texture(wind,uv),g=texture(forces,uv);
  float merc=worldTop+uv.y*worldSpan, cs=1./cosh(merc);
  vec2 km=metric*cs;
- vec2 flow=(m.xy+g.xy)*vec2(1.,-1.)/km;
- vec2 back=vec2(fract(uv.x-flow.x*dt),clamp(uv.y-flow.y*dt,0.,1.));
+ vec2 flow=(m.xy+g.xy)*vec2(1.,-1.);
+ float spin=turning(flow,km);
+ vec2 back=trace(uv,flow,spin,km,-dt);
  vec2 old=texture(prediction,uv).rg;
  if(first<.5 && dt>0.){
-   vec2 forward=uv+flow*dt;
+   vec2 forward=trace(uv,flow,spin,km,dt);
    vec2 err=.5*(texture(history,uv).rg-texture(prediction,forward).rg);
    vec2 grid=vec2(textureSize(history,0)),k=(floor(back*grid-.5)+.5)/grid;
    vec2 px=1./grid;
@@ -50,32 +70,42 @@ void main(){
  }
  // Subcolumn humidity varies continuously on the WHOLE globe. Material is
  // transported with the diagnosed cloud-level wind, not rotated as artwork.
- // Two overlapping air parcels follow local winds. A 12-hour handover has
- // continuous value and velocity; there is no globally scrolling noise.
- float age=mod(clock,12.),f=smoothstep(0.,12.,age);
- vec2 transport=m.xy*vec2(1.,-1.)/km;
- float grain=mix(texture(noiseMap,uv-transport*(age+12.)).r,
+ // Bound the unresolved excursion. The solved advection above transports
+ // the cloud itself; extrapolating a fast core wind for hours draws spokes.
+ float age=mod(clock,2.),f=smoothstep(0.,2.,age);
+ vec2 transport=m.xy*vec2(1.,-1.)/km*inversesqrt(1.+dot(m.xy,m.xy)/324.);
+ float grain=mix(texture(noiseMap,uv-transport*(age+2.)).r,
                  texture(noiseMap,uv-transport*age).r,f)-.5;
- // Stratiform overcast has a continuous roof. Sharper cell-to-cell
- // departures belong where the solver actually diagnoses rising condensate.
+ // A cell average is not a continuous roof. Partition the same liquid
+ // into rising parcels and clear returns, leaving anvils/overcast intact.
  float cellFraction=b.g/(max(b.g,0.)+.045);
- float partial=1.-smoothstep(.08,.45,b.r);
- float spread=(1.22+1.45*max(cellFraction,.92*partial)+.34*cellFraction)*clamp(.55+.30*m.z+.15*m.w,.50,1.15);
- float target=max(0.,b.r*(1.+spread*grain));
+ float ice=min(m.w,b.r),warm=b.r-ice;
+ float filled=smoothstep(.55,1.42,warm);
+ float broken=(1.-filled)*(.51+.38*smoothstep(.1,2.6,b.a-b.b));
+ float fraction=.32+.26*smoothstep(.65,1.,m.z)+.17*smoothstep(.08,.97,warm)+.1*cellFraction;
+ float parcel=smoothstep(-.24,.24,grain*inversesqrt(f*f+(1.-f)*(1.-f)));
+ float wet=max(0.,parcel+fraction-1.)/fraction;
+ float local=wet*(1.64+.54*wet)/fraction;
+ float target=ice*(1.+.64*grain)+warm*mix(max(0.,1.+(1.25+1.3*cellFraction)*grain),local,broken);
  // Inner-core vertical motion is a *rate*. No switching, blending in a fine
  // image, or replacing a cloudy column with an empty one on mesh arrival.
  float cond=g.z*max(.25,1.+.85*grain);
- float liquid=first>.5?target:mix(old.x,target,1.-exp(-dt/2.8));
+ float liquid=first>.5?target:mix(old.x,target,1.-exp(-dt*(.357+.49*broken)));
  if(first<.5 && dt==0.)liquid+=b.r-texture(previousField,uv).r;
  liquid=(liquid+cond*dt)*exp(-max(0.,g.w)*dt);
- float activity=first>.5?b.g:mix(old.y,max(0.,b.g*(1.+1.6*grain)+cond*.24),1.-exp(-dt/1.5));
+ // cond is already the unresolved condensed-water source rate added above.
+ // Attenuating that same source a second time only in the thermal diagnostic
+ // produced dense visible towers with a much shallower, warmer IR roof.
+ float activity=first>.5?b.g:mix(old.y,max(0.,b.g*(1.+1.6*grain)+cond),1.-exp(-dt/1.5));
  outp=vec4(clamp(liquid,0.,8.),clamp(activity,0.,6.),0.,1.);
 }`;
-const predict=head+`
+const predict=head+trajectory+`
 void main(){
  vec2 km=metric/cosh(worldTop+uv.y*worldSpan);
- vec2 v=(texture(wind,uv).xy+texture(forces,uv).xy)*vec2(1.,-1.)/km;
- outp=vec4(texture(history,uv-v*dt).rg,0.,1.);
+ vec2 vortex=texture(forces,uv).xy;
+ vec2 flow=(texture(wind,uv).xy+vortex)*vec2(1.,-1.);
+ vec2 departure=trace(uv,flow,turning(flow,km),km,-dt);
+ outp=vec4(texture(history,departure).rg,0.,1.);
 }`;
 const vortex=head+`
 uniform vec4 host; // continuous centre, circulation radius km, RMW km
@@ -107,7 +137,10 @@ void main(){
  float z=(q-1.)/1.35;
  float profile=exp(-z*z)*innerWall*(1.+.88*band)+.55*max(0.,band);
  if(walls.w>0. && walls.z>0.){float b=(q-walls.z)/(.32*walls.z);profile+=walls.w*exp(-b*b);}
- float ascent=.0032*v*state.z*profile
+ // Spin is not condensation. Confine unresolved ascent to cloudy,
+ // convecting sectors rather than prescribing an axisymmetric white core.
+ float support=smoothstep(.015,.32,ambient.r)*(.34+.66*ambient.g/(ambient.g+.045));
+ float ascent=.0032*v*state.z*profile*support
      *smoothstep(.55,1.,motion.z)*smoothstep(17.,29.,ambient.a);
  if(footprint.z>0.){
    vec2 q=vec2(fract(uv.x-footprint.x+.5)-.5,uv.y-footprint.y)/footprint.zw+.5;
@@ -127,7 +160,7 @@ void main(){
      fineWater=(column.x-mean)*(.52+.32*cellular)*(1.-smoothstep(.60,1.,edge))*taper;
      // Excess condensate supplies a positive detrainment rate. A dry nest
      // cannot replace an overlying deck, even if its entire interior is dry.
-     ascent+=max(0.,column.x-ambient.r)*.42*(1.-smoothstep(.65,1.,edge))*taper;
+     ascent+=max(0.,column.x-ambient.r)*.32*(1.-smoothstep(.65,1.,edge))*taper;
    }
  }
  float drying=state.w*(1.-.7*max(0.,band))*1.15*exp(-pow(r/max(5.,rm*.80),2.));
@@ -138,6 +171,7 @@ uniform int product;
 uniform vec3 solar; // subsolar longitude, sin(declination), cos(declination)
 uniform sampler2D deviationsMap;
 ${cloudShadowGLSL}
+${cloudThermodynamicsGLSL}
 float rad(float t){return 1./(exp(1396.87/(t+273.15))-1.);}
 void main(){
  // GL canvas is presented top down; solver row zero is north.
@@ -154,16 +188,17 @@ void main(){
    day=smoothstep(-${TWILIGHT_SINE},${TWILIGHT_SINE},sun.z);
  }
  vec4 visible=vec4(0.);
- if(product==0||(product==4&&day>0.)){
-   visible=visibleCloud(p,s,sun,metric*cs,17.-6.*abs(sl),a);
-   if(product==0||day>=1.){outp=visible;return;}
+ if(product==0||product==6||(product==4&&day>0.)){
+   float alpha=visibleOpacity(w,texture(wind,p).a);
+   visible=visibleCloud(p,s,sun,metric*cs,17.-6.*abs(sl),alpha);
+   if(product==0||(product==4&&day>=1.)){outp=visible;return;}
  }
  float e=1.-exp(-2.8*w),act=c/(c+.045);
  float level;
  if(product==1){level=act*e;a=e*(.35+.65*act);}
  else{
    float trop=17.-6.*abs(tanh(worldTop+p.y*worldSpan));
-   float top=max(-90.,min(b.a,b.b-6.2*min(trop,1.2+3.*w/(w+.6)+act*(trop-3.))));
+   float top=cloudTopTemperature(w,act,trop,b.b,b.a);
    float low=max(0.,texture(deviationsMap,p).g),le=1.-exp(-2.8*low);
    float lowTop=b.a-6.2*(.45+.95*low/(low+.08));
    float mixed=mix(mix(rad(b.a),rad(lowTop),le),rad(top),e);
@@ -177,6 +212,14 @@ void main(){
    }
    level=clamp((tb+100.)/160.,0.,1.);
    a=product==2?e:1.;
+ }
+ // Archive the detector reading BEFORE palette lookup. Both enhancements
+ // can subsequently use it without another integration of the atmosphere.
+ if(product==5||product==6){
+   float code=floor(level*65535.+.5);
+   // Only the small recorder scissor requests product 6. Store the native
+   // visible luminance and coverage in the two unused readback bytes.
+   outp=vec4(vec2(floor(code/256.),mod(code,256.))/255.,product==6?visible.ga:vec2(0.,1.));return;
  }
  vec4 swatch=texture(palette,vec2((level*1023.+.5)/1024.,.5));
  a*=swatch.a;
@@ -240,16 +283,15 @@ export class WorldCloudObserver {
  texture(i,t){const g=this.gl;g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,t);}
  use(i){const {p,u}=this.programs[i];this.gl.useProgram(p);this.gl.uniform4f(u.box,0,0,1,1);return u;}
  draw(){this.gl.drawArrays(this.gl.TRIANGLES,0,3);}
- update(f,systems,meshes){
+ update(f,systems,meshes,optical=false){
+   this.storms=systems;
    this.seasonDay=f.seasonDay;
    const g=this.gl,time=f.time,init=this.time===null,dt=init?0:time-this.time;
    if(g.isContextLost())throw Error('Global observation context lost');
    if(!init && dt<=0 && this.injection===f.injectionRevision && this.env===f.envRevision)return;
-   const b=this.fieldData,m=this.windData,e=f.envFields;
-   for(let i=0,k=0;i<f.n;i++,k+=4){
-     b[k]=f.water[i];b[k+1]=f.convection[i];b[k+2]=f.temperature[i];b[k+3]=f.land[i]?f.soilHeat[i]:e.sst[i]-f.seaCooling[i];
-     m[k]=f.u[i]+e.upperU[i];m[k+1]=f.v[i]+e.upperV[i];m[k+2]=f.vapor[i]/(3.8*Math.exp(.059*f.temperature[i]));m[k+3]=e.convectiveActivity[i];
-   }
+   const b=this.fieldData,m=this.windData;
+   this.light=optical?(this.lightBuffer??=new Uint8ClampedArray(4*f.n)):null;
+   if(!f.kernel?.sensor?.(f,b,m,this.light,scanRows))scanRows(f,b,m,this.light,0,f.height);
    [this.field,this.previousField]=[this.previousField,this.field];this.texture(6,this.previousField);
    this.texture(0,this.field);g.texSubImage2D(g.TEXTURE_2D,0,0,0,f.width,f.height,g.RGBA,g.FLOAT,b);
    this.texture(1,this.wind);g.texSubImage2D(g.TEXTURE_2D,0,0,0,f.width,f.height,g.RGBA,g.FLOAT,m);
@@ -296,16 +338,23 @@ export class WorldCloudObserver {
    }
    this.time=time;this.injection=f.injectionRevision;this.env=f.envRevision;
  }
- image(layer){
+ displayPass(){
    const g=this.gl,u=this.use(2);g.bindFramebuffer(g.FRAMEBUFFER,null);g.viewport(0,0,this.width,this.height);
    this.texture(0,this.field);this.texture(2,this.a.texture);this.texture(9,this.deviations.texture);
    this.texture(5,this.palette); // texSubImage2D below writes to the active unit.
+   return u;
+ }
+ image(layer){
+   const g=this.gl,u=this.displayPass();
+   if(layer==='detector'){
+     g.uniform1i(u.product,5);this.draw();
+     return this.canvas.transferToImageBitmap();
+   }
    if(layer==='day-night'){
      const sun=solarPosition(this.time,this.seasonDay);
      g.uniform3f(u.solar,sun.lon,sun.sinDecl,sun.cosDecl);
    }else if(layer!=='cloud'&&this.paletteLayer!==layer){
-     const rgba=new Uint8Array(4096);
-     for(let i=0;i<1024;i++)rgba.set(scaleRGBA(layer,layer==='convection'?i/1023:-100+160*i/1023),4*i);
+     const rgba=enhancementTexture(layer);
      g.texSubImage2D(g.TEXTURE_2D,0,0,0,1024,1,g.RGBA,g.UNSIGNED_BYTE,rgba);this.paletteLayer=layer;
    }
    g.uniform1i(u.product,layer==='day-night'?4:layer==='cloud'?0:layer==='convection'?1:layer==='infrared'?2:3);this.draw();

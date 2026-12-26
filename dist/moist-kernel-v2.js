@@ -1,6 +1,8 @@
 // ABI v2: the solver and the WASM corrector share the cloud transport scratch slot.
 // Optional compiled numerical hot loop. Browser/compile failure falls back to
 // the reference JS solver, not a blank sky. Public algorithm stays in source.
+import {makeTeam} from './cloud-team.js';
+import {plumeRows,exchangeRows} from './cloud-overturning.js';
 let module;
 const stateKeys=['vapor','water','temperature','cold','u','v','land','seaCooling','soilHeat','soilWater',
   'inflowAscent','coreSupport','lift','sink','dryMix','dryVapor','convection'];
@@ -9,8 +11,9 @@ const environmentKeys=['upperU','upperV','sst','thermalHumidity','activityLift',
 const doubles=new Set([20,21,23,24,26]);
 
 export async function loadCloudKernel(bytes) {
+  if(bytes instanceof WebAssembly.Module){module=bytes;return}
   if(!bytes) {
-    const response=await fetch(new URL('./cloud-kernel.wasm?v=shared-deck-1',import.meta.url),{signal:AbortSignal.timeout(5000)});
+    const response=await fetch(new URL('./cloud-kernel.wasm?v=shallow-3',import.meta.url),{signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error(`Cloud kernel HTTP ${response.status}`);
     bytes=await response.arrayBuffer();
   }
@@ -23,24 +26,47 @@ export function makeCloudKernel(n,h) {
   catch { return null; } // Memory-constrained devices retain the JS path.
 }
 
-function allocateCloudKernel(n,h) {
-  const {exports}=new WebAssembly.Instance(module,{env:{exp:Math.exp},math:{exp:Math.exp}});
-  const heap=Number(exports.__heap_base.value),pointers=new Uint32Array(36),lengths=[];
-  let end=heap+36*4;
-  for(let i=0;i<36;i++) {
+// Shared memory is an optional local-server acceleration. No headless,
+// non-isolated, low-core or main-thread caller needs the extra module.
+export async function parallelKernel(n,h) {
+  const count=Math.min(3,Math.floor((globalThis.navigator?.hardwareConcurrency||1)/2)-1);
+  if(!module || count<1 || !globalThis.crossOriginIsolated ||
+      typeof SharedArrayBuffer==='undefined'||typeof Worker==='undefined'||typeof document!=='undefined')return;
+  try{
+    const rsp=await fetch(new URL('./cloud-parallel.wasm',import.meta.url),{signal:AbortSignal.timeout(1800)});
+    if(!rsp.ok)return;
+    const binary=await WebAssembly.compile(await rsp.arrayBuffer());
+    const memory=new WebAssembly.Memory({initial:2,maximum:4096,shared:true});
+    const options={binary,memory,count};
+    const kernel=allocateCloudKernel(n,h,options);
+    options.team=await makeTeam(binary,memory,options.base,count,module);
+    options.prepare();
+    return kernel;
+  }catch(error){console.warn('Using serial cloud kernel:',String(error))}
+}
+
+function allocateCloudKernel(n,h,options) {
+  const {exports}=new WebAssembly.Instance(options?.binary||module,{env:{memory:options?.memory,exp:Math.exp},math:{exp:Math.exp}});
+  const storage=options?.memory||exports.memory;
+  const base=Number(exports.__heap_base.value);
+  if(options){options.base=base;options.prepare=exports.prepare}
+  const size=options?38:36;
+  const heap=base+(options?.count||0)*65536,pointers=new Uint32Array(size),lengths=[];
+  let end=heap+size*4;
+  for(let i=0;i<size;i++) {
     end=Math.ceil(end/8)*8;pointers[i]=end;
     const length=i===29||i===30?h:n;lengths.push(length);
     end+=length*(doubles.has(i)?8:4);
   }
-  const pages=Math.ceil(end/65536)-exports.memory.buffer.byteLength/65536;
-  if(pages>0)exports.memory.grow(pages);
-  const addresses = new Uint32Array(exports.memory.buffer,heap,36);
+  const pages=Math.ceil(end/65536)-storage.buffer.byteLength/65536;
+  if(pages>0)storage.grow(pages);
+  const addresses = new Uint32Array(storage.buffer,heap,size);
   addresses.set(pointers);
-  const arrays=Array.from(pointers,(offset,i)=>new (doubles.has(i)?Float64Array:Float32Array)(exports.memory.buffer,offset,lengths[i]));
-  return {step(field,dt,transported) {
+  const arrays=Array.from(pointers,(offset,i)=>new (doubles.has(i)?Float64Array:Float32Array)(storage.buffer,offset,lengths[i]));
+  function bind(field,transported) {
     const sources=[...stateKeys.map(key=>field[key]),...environmentKeys.map(key=>field.envFields[key]),
       transported,field.kmx,field.kmy,...field.next,field.convectionNext];
-    const memory=exports.memory.buffer;
+    const memory=storage.buffer;
     const used=new Set(sources.filter(source=>source?.buffer===memory).map(source=>source.byteOffset));
     if(!transported){addresses[28]=arrays[28].byteOffset;used.add(addresses[28]);}
     for(let i=0;i<sources.length;i++) {
@@ -61,7 +87,100 @@ function allocateCloudKernel(n,h) {
       else if(i>=31&&i<35)field.next[i-31]=target;
       else if(i===35)field.convectionNext=target;
     }
+  }
+  function fallback(field,error){
+    console.warn('Switching to serial atmosphere:',String(error));
+    options.team.stop();
+    // Workers only wrote scratch, never current state. Abandon those
+    // buffers before replay even if a terminated worker was descheduled.
+    field.next=Array.from({length:4},()=>new Float32Array(n));
+    field.convectionNext=new Float32Array(n);
+    field.towerNext=new Float32Array(n);
+    field.plumes=new Float32Array(n);
+    return field.kernel=allocateCloudKernel(n,h);
+  }
+  function share(owner,k){
+    const current=owner[k];
+    if(current?.buffer instanceof SharedArrayBuffer)return current;
+    const view=new Float32Array(new SharedArrayBuffer(4*n));
+    if(current)view.set(current);
+    return owner[k]=view;
+  }
+  return {
+    get lanes(){return options?.team.lanes||1},
+    get team(){return options?.team},
+    sensor(f,b,m,light,calculate){
+      // Restores and initial exposures can precede the first parallel
+      // step. Do not postMessage full private arrays to every helper.
+      if(!options||!(f.water.buffer instanceof SharedArrayBuffer)||!f.upperCloud)return false;
+      try{
+        const {upperU,upperV,sst,convectiveActivity}=f.envFields;
+        const {width,temperature,water,vapor,convection,seaCooling,soilHeat,tower,cold,sink,u,v}=f;
+        const data={width,temperature,water,vapor,convection,seaCooling,soilHeat,tower,cold,sink,u,v,
+          envFields:{upperU,upperV,sst,convectiveActivity}};
+        const scan=options.scan??={
+          field:new Float32Array(new SharedArrayBuffer(b.byteLength)),
+          wind:new Float32Array(new SharedArrayBuffer(m.byteLength)),
+          ice:new Float32Array(new SharedArrayBuffer(n*4)),
+          land:new Uint8Array(new SharedArrayBuffer(n))
+        };
+        if(scan.mask!==f.land){scan.land.set(f.land);scan.mask=f.land}
+        scan.ice.set(f.upperCloud.ice);
+        data.land=scan.land;data.upperCloud={ice:scan.ice};
+        if(light)scan.light??=new Uint8ClampedArray(new SharedArrayBuffer(n*4));
+        options.team.run('sensor',[data,scan.field,scan.wind,light?scan.light:null],h,calculate);
+        b.set(scan.field);m.set(scan.wind);
+        if(light)light.set(scan.light);
+        return true;
+      }catch(error){fallback(f,error);return false}
+    },
+    environment(f,hours,day,calculate){
+      try{
+        const {width,height,lon,lat,kmx,kmy,land,periodic,terrain,noiseValues,envFields}=f;
+        for(const [name,a] of Object.entries(envFields)){
+          if(a.buffer instanceof SharedArrayBuffer)continue;
+          const target=new a.constructor(new SharedArrayBuffer(a.byteLength));
+          target.set(a);envFields[name]=target;
+        }
+        const rows={width,height,lon,lat,kmx,kmy,land,periodic,terrain,noiseValues,envFields};
+        options.team.run('environment',[rows,hours,day],h,calculate);
+        return true;
+      }catch(error){fallback(f,error);return false}
+    },
+    plumes(f,dt){
+      if(!options)return false;
+      try{
+        f.convectionNext??=new Float32Array(n);
+        bind(f,null);
+        const e=f.envFields;
+        const stripe={width:f.width,height:h,kmx:f.kmx,kmy:f.kmy,lat:f.lat,land:arrays[6],
+          envFields:{sst:e.sst,upperU:e.upperU,upperV:e.upperV,front:e.front,
+            convectiveActivity:share(e,'convectiveActivity'),shear:share(e,'shear'),humidity:share(e,'humidity')},
+          plumes:share(f,'plumes'),tower:share(f,'tower'),towerNext:share(f,'towerNext')};
+        for(const key of stateKeys)if(key!=='land')stripe[key]=f[key];
+        options.team.run('plumes',[stripe,dt],h,plumeRows);
+        // Scratch never aliases state. A worker may disappear at either
+        // barrier without committing half an increase in lift or descent.
+        stripe.riseOut=stripe.exchange=share(options,'exchange');
+        stripe.fallOut=share(options,'fall');
+        options.team.run('exchange',[stripe],h,exchangeRows);
+        f.lift.set(stripe.riseOut);f.sink.set(stripe.fallOut);
+        return true;
+      }catch(error){fallback(f,error);return false}
+    },
+    step(field,dt,transported){
+    bind(field,transported);
     const mode=transported ? 1 : field.secondOrderTransport===false ? 0 : 2;
+    if(options&&mode===2){
+      try{
+        const {width:w}=field;
+        options.team.run('predict',[w,h,1,dt,heap],h,exports.predict);
+        options.team.run('step',[w,h,1,3,dt,heap],h,exports.step);
+        field.soilHeat.set(arrays[36]);
+        field.soilWater.set(arrays[37]);
+      }catch(error){fallback(field,error).step(field,dt,transported)}
+      return;
+    }
     exports.step(field.width,field.height,Number(field.periodic),mode,dt,heap);
   }};
 }

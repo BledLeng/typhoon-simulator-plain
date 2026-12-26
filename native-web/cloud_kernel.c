@@ -7,7 +7,7 @@ __attribute__((import_module("math"), import_name("exp"))) double exp(double);
 #define OUT(k,i,v) (((float *)(unsigned long)a[k])[i]=(float)(v))
 enum { Q,C,T,P,U,V,LAND,SEA,SOILT,SOILQ,INFLOW,CORE,LIFT,SINK,DRYMIX,DRYQ,CONV,
  UUP,VUP,SST,THERMH,ACTLIFT,FRONT,ACTSECTOR,AMBILIFT,AMBIT,SATSURF,TARGETQ,
- TRANSPORT,KMX,KMY,Q1,C1,T1,P1,CONV1 };
+ TRANSPORT,KMX,KMY,Q1,C1,T1,P1,CONV1,SOILT1,SOILQ1 };
 static double min(double a,double b){return a<b?a:b;}
 static double max(double a,double b){return a>b?a:b;}
 static double clamp(double v,double a,double b){return max(a,min(b,v));}
@@ -28,13 +28,14 @@ static inline double cloud_x(double x,unsigned w,int periodic) {
   return periodic ? (x<0||x>=w ? x-__builtin_floor(x/w)*w : x) : clamp(x,0,w-1.001);
 }
 
-void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned *a) {
+void prepare(void) {
   if(!sat_base[0])for(unsigned k=0;k<=3072;k++)sat_base[k]=3.8*exp(.059*(k/32.-48));
-  const double convectionResponse=1-exp(-dt/1.5),relaxT=1-exp(-dt/24),relaxQ=1-exp(-dt/18);
-  const double condenseRate=1-exp(-dt*3),rainRate=1-exp(-dt/4),coldRate=1-exp(-dt/8);
+}
+
+void predict(unsigned w,unsigned h,int periodic,double dt,unsigned *a,unsigned begin,unsigned end) {
   // Predict into the dedicated transport buffer. Two as-yet unwritten output
   // channels store donor limits until their own cell is consumed below.
-  if(transported==2)for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+  for(unsigned y=begin;y<end;y++)for(unsigned x=0;x<w;x++){
     unsigned i=y*w+x;
     double bx=cloud_x(x-(F(U,i)+F(UUP,i))*dt/F(KMX,y),w,periodic);
     double by=clamp(y+(F(V,i)+F(VUP,i))*dt/F(KMY,y),0,h-1.001);
@@ -43,7 +44,15 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
     OUT(TRANSPORT,i,(p*(1-ax)+q*ax)*(1-ay)+(r*(1-ax)+s*ax)*ay);
     OUT(Q1,i,min(min(p,q),min(r,s)));OUT(P1,i,max(max(p,q),max(r,s)));
   }
-  for(unsigned y=0;y<h;y++) {
+}
+
+void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned *a,unsigned begin,unsigned end) {
+  if(!end)end=h;
+  prepare();
+  if(transported==2)predict(w,h,periodic,dt,a,begin,end);
+  const double convectionResponse=1-exp(-dt/1.5),relaxT=1-exp(-dt/24),relaxQ=1-exp(-dt/18);
+  const double condenseRate=1-exp(-dt*3),rainRate=1-exp(-dt/4),coldRate=1-exp(-dt/8);
+  for(unsigned y=begin;y<end;y++) {
     const double kmx=F(KMX,y),kmy=F(KMY,y);
     const double mixX=min(.12,18*dt/(kmx*kmx)),mixY=min(.12,18*dt/(kmy*kmy));
     const unsigned aboveRow=(y?y-1:0)*w,belowRow=(y+1<h?y+1:h-1)*w;
@@ -60,7 +69,7 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
       double t=F(T,j)*aa+F(T,jr)*ab+F(T,j+w)*ba+F(T,jr+w)*bb;
       double cold=F(P,j)*aa+F(P,jr)*ab+F(P,j+w)*ba+F(P,jr+w)*bb;
       double c;
-      if(transported==2){
+      if(transported>=2){
         double xx=cloud_x(x+(F(U,i)+F(UUP,i))*dt/kmx,w,periodic);
         double yy=clamp(y-(F(V,i)+F(VUP,i))*dt/kmy,0,h-1.001);
         unsigned cx=(unsigned)xx,cy=(unsigned)yy, k=cy*w+cx,r=cx==w-1?cy*w:k+1;
@@ -104,7 +113,10 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
       if(F(DRYMIX,i)>0)q+=(min(q,F(DRYQ,i)/F(DRYMIX,i))-q)*(1-exp(-F(DRYMIX,i)*dt));
       if(F(SINK,i)>0)q+=(min(q,saturation*.6)-q)*(1-exp(-F(SINK,i)*dt*2));
       const double resolvedCloud=max(0,q-saturation);
-      const double target=ocean?flaq_marineTarget(q,c,saturation,D(ACTSECTOR,i),F(SINK,i)):0;
+      double target=ocean?flaq_marineTarget(q,c,saturation,D(ACTSECTOR,i),F(SINK,i)):0;
+      if(ocean && wind>9 && surfaceT>19 && target<.21){
+        target=max(target,flaq_shallowTarget(q,c,saturation,wind,surfaceT-t,D(ACTSECTOR,i),uplift,F(SINK,i)));
+      }
       const double condensed=flaq_condensation(q,resolvedCloud,c,target,condenseRate);
       const double conv=F(CONV,j)*aa+F(CONV,jr)*ab+F(CONV,j+w)*ba+F(CONV,jr+w)*bb;
       OUT(CONV1,i,conv+(max(0,uplift)*resolvedCloud*condenseRate/dt-conv)*convectionResponse);
@@ -112,9 +124,13 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
       const double evaporated=flaq_reevaporation(c,q,saturation,target,F(SINK,i),dt);
       c-=evaporated;q+=evaporated;t-=evaporated*1.8;
       const double rain=max(0,c-.3)*rainRate;c-=rain;
+      // Concurrent stripes write only scratch. Do not partially commit soil
+      // moisture if a stalled helper requires the coordinator to retry.
       if(!ocean){
-        OUT(SOILQ,i,clamp(F(SOILQ,i)+rain*.045-evaporation*.012-dt*.0015,0,1));
-        OUT(SOILT,i,F(SOILT,i)+(F(AMBIT,i)-F(SOILT,i))*relaxT-evaporation*.12);
+        OUT(transported==3?SOILQ1:SOILQ,i,clamp(F(SOILQ,i)+rain*.045-evaporation*.012-dt*.0015,0,1));
+        OUT(transported==3?SOILT1:SOILT,i,F(SOILT,i)+(F(AMBIT,i)-F(SOILT,i))*relaxT-evaporation*.12);
+      }else if(transported==3){
+        OUT(SOILQ1,i,F(SOILQ,i)); OUT(SOILT1,i,F(SOILT,i));
       }
       cold+=rain*.8+evaporated*.5-cold*coldRate;
       OUT(Q1,i,clamp(q,0,40));OUT(C1,i,clamp(c,0,8));OUT(T1,i,clamp(t,-25,40));OUT(P1,i,clamp(cold,0,8));
