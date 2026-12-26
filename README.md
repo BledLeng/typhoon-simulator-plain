@@ -1,10 +1,10 @@
 # Circling
 
-**[Play in your browser](https://bledleng.github.io/typhoon-simulator-plain/?lang=en) · [Follow 01W](https://bledleng.github.io/typhoon-simulator-plain/?lang=en&case=pacific) · [Downloads](#downloads) · [Make a plugin](#make-a-plugin) · [简体中文](README.zh-CN.md)**
+**[Downloads](#downloads) · [Run locally](#run-and-build) · [Make a plugin](#make-a-plugin) · [简体中文](README.zh-CN.md)**
 
 A typhoon moves west across the Philippine Sea. Where did it take the most heat from the ocean? Pause the clock, switch from **Satellite** to **Cold wake**, and look behind the eye.
 
-[![01W over the Philippine Sea in Circling, with its track, wind radii and intensity bar](docs/views/en-track.jpg)](https://bledleng.github.io/typhoon-simulator-plain/?lang=en&case=pacific)
+[![01W over the Philippine Sea in Circling, with its track, wind radii and intensity bar](docs/views/en-track.jpg)](docs/views/en-track.jpg)
 
 Circling runs a global cyclone simulation on your device. Start with a random world or create a disturbance and steer it yourself. **All storms and satellite images here are simulated. This is not a forecast or live weather feed.**
 
@@ -14,15 +14,15 @@ Circling runs a global cyclone simulation on your device. Start with a random wo
 
 | Platform | Get it | What to expect |
 | --- | --- | --- |
-| Web | [Play](https://bledleng.github.io/typhoon-simulator-plain/) · [Offline kit](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-Web.zip) | The hosted app caches its assets after first load. The ZIP includes launchers for macOS and Windows. |
-| macOS 14+ | [Universal ZIP](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-macOS-Universal.zip) | Apple silicon and Intel. Unzip and open Circling.app. Local SwiftUI/WebKit host, ad hoc signed, not notarized. If blocked, use the web app or build from source. |
+| Web | [Offline kit](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-Web.zip) | Extract the ZIP and [run locally](#run-and-build) with Python 3.8+. Launchers for macOS and Windows are included. |
+| macOS 14+ | [Universal ZIP](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-macOS-Universal.zip) | Apple silicon and Intel. Unzip and open Circling.app. Local SwiftUI/WebKit host, ad hoc signed, not notarized. If blocked, use the offline kit or build from source. |
 | Android 11+ | [ARM64 APK](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-Android-arm64.apk) | Test build, locally signed. Bundled Chromium runs offline, independent of Android System WebView. Engine updates ship with the APK. |
 
 [Release notes and checksums](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest) · [Source license](LICENSE) · [Data credits](dist/data/README.md)
 
 ## One storm, four questions
 
-Open the [Pacific scenario](https://bledleng.github.io/typhoon-simulator-plain/?lang=en&case=pacific), select the date to reveal the timeline, set it to **19:00** on day one and choose **6 h/s**. The clock stops at the requested minute. Search for `01W` and zoom in once. These captures use that procedure with seed 117. The scenario fixes initial conditions, not the track.
+These four views show `01W` at **19:00 on day one**. The simulation used seed 117 to fix initial conditions, not the track. Compare the cloud bands with the rain and the patch of cooler water left behind.
 
 | What wraps around the eye? | Where are the cold cloud tops? |
 | :--- | :--- |

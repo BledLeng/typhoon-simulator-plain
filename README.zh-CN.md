@@ -1,10 +1,10 @@
 # Circling · 气旋模拟器
 
-**[在线试玩](https://bledleng.github.io/typhoon-simulator-plain/?lang=zh) · [直接跟踪 01W](https://bledleng.github.io/typhoon-simulator-plain/?lang=zh&case=pacific) · [下载](#下载) · [制作插件](#制作插件) · [English](README.md)**
+**[下载](#下载) · [本地运行](#本地运行与构建) · [制作插件](#制作插件) · [English](README.md)**
 
 一场台风穿过菲律宾海，哪片海水被它搅得最凉？暂停模拟，把「卫星云图」切到「冷尾迹降温」，沿着路径往回看。
 
-[![菲律宾海上的 01W，顶部信息栏显示风速、气压和移速](docs/views/zh-track.jpg)](https://bledleng.github.io/typhoon-simulator-plain/?lang=zh&case=pacific)
+[![菲律宾海上的 01W，顶部信息栏显示风速、气压和移速](docs/views/zh-track.jpg)](docs/views/zh-track.jpg)
 
 Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，也可以在海面放下一个扰动，试着改变它的路径。**这里的风暴、卫星图和降水都是模拟结果，不是实况或天气预报。**
 
@@ -14,15 +14,15 @@ Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，�
 
 | 平台 | 入口 | 使用说明 |
 | --- | --- | --- |
-| 网页 | [直接运行](https://bledleng.github.io/typhoon-simulator-plain/?lang=zh) · [离线包](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-Web.zip) | 在线版首次完成缓存后可离线重载。离线包附 macOS 和 Windows 启动器。 |
-| macOS 14 及以上 | [通用版 ZIP](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-macOS-Universal.zip) | 支持 Apple 芯片与 Intel，解压后打开 Circling.app。采用 SwiftUI 和 WebKit，已本地签名，未经 Apple 公证。若系统阻止运行，可用网页版或从源码构建。 |
+| 网页 | [离线包](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-Web.zip) | 解压后用 Python 3.8+ [在本地运行](#本地运行与构建)，附 macOS 和 Windows 启动器。 |
+| macOS 14 及以上 | [通用版 ZIP](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-macOS-Universal.zip) | 支持 Apple 芯片与 Intel，解压后打开 Circling.app。采用 SwiftUI 和 WebKit，已本地签名，未经 Apple 公证。若系统阻止运行，可用网页离线包或从源码构建。 |
 | Android 11 及以上 | [ARM64 安装包](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-Android-arm64.apk) | 本地签名测试版。内置独立 Chromium，离线运行，不依赖系统 WebView。内核随 APK 更新。 |
 
 [更新说明与校验值](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest) · [源码许可](LICENSE) · [数据来源](dist/data/README.md)
 
 ## 同一场台风，四种看法
 
-打开[西北太平洋场景](https://bledleng.github.io/typhoon-simulator-plain/?lang=zh&case=pacific)，点日期展开时间轴，在第 1 天拖到 **19:00**，再选 **6 h/s**。模拟会在约定时刻暂停。搜索 `01W`，放大一级，就可以像下面这样对照图层。场景使用种子 117 固定初始条件，后续路径由模拟器计算。
+下面四张图都是第 1 天 **19:00** 的 `01W`。对照云带、降水和海温，看看台风经过后，哪片海水降温最明显。这一局用种子 117 固定初始条件，路径由模拟器计算。
 
 | 云带怎样卷进风眼？ | 最冷的云顶在哪里？ |
 | :--- | :--- |
