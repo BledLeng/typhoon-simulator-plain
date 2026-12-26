@@ -1,0 +1,220 @@
+import {enhancementTexture} from './satellite-scales.js?v=ott-magenta-48';
+import {cloudThermodynamicsGLSL} from './cloud-thermodynamics.js?v=cold-towers-52';
+
+// A live world and a cropped .tmod observation carry the same split 16-bit
+// brightness temperatures. Reconstruct the scalar FIRST. Blending the final
+// colours of the OTT / BD classes invents colours that aren't on the scale.
+const vertex=`#version 300 es
+out vec2 screen;
+void main(){
+  vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+  gl_Position=vec4(v*2.-1.,0.,1.);screen=vec2(v.x,1.-v.y);
+}`;
+const fragment=`#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec2 screen;
+out vec4 result;
+uniform sampler2D previous,current,lut;
+uniform sampler2D small0,small1;
+uniform vec4 grid[6],profile[6],air[6];
+uniform vec2 motion[6];
+uniform float periodic;
+uniform vec4 src0,src1;
+uniform float phase;
+${cloudThermodynamicsGLSL}
+float level(vec2 bytes){return dot(bytes,vec2(256.,1.)/257.);}
+// Shape-preserving Hermite: zero slope across extrema, bounded harmonic
+// slopes elsewhere. No colder or warmer than the two bracketing readings.
+vec2 slopes(vec2 a,vec2 b){
+  return 2.*max(vec2(0.),a*b)*sign(b)/max(vec2(1.e-12),abs(a+b));
+}
+float cubic(vec4 z,float f){
+  vec3 d=z.yzw-z.xyz;
+  vec2 m=slopes(d.xy,d.yz);
+  return mix(z.y,z.z,f*f*(3.-2.*f))+f*(1.-f)*dot(m,vec2(1.-f,-f));
+}
+float base(sampler2D s,vec2 xy){
+  vec2 sz=vec2(textureSize(s,0));
+  if(abs(dFdx(xy.x))>1.)return level(texture(s,xy/sz).rg);
+  vec2 ij=floor(xy-.5)+.5,f=xy-ij;
+  vec4 z;
+  for(int y=0;y<4;y++){
+    vec4 row;
+    for(int x=0;x<4;x++)row[x]=level(texture(s,(ij+vec2(x-1,y-1))/sz).rg);
+    z[y]=cubic(row,f.x);
+  }
+  return cubic(z,f.y);
+}
+float radiance(float x){return 1./(exp(1396.87/(173.15+160.*x))-1.);}
+float brightness(float r){return (1396.87/log(1.+1./r)-173.15)/160.;}
+vec4 column(sampler2D tex,vec2 ij){
+  vec2 cell=floor(ij-.5)+.5,t=ij-cell,o=1.-t;
+  vec2 a=o*o*o/6.,d=t*t*t/6.;
+  vec2 m=a+2./3.-t*t*(1.-.5*t),n=1.-m;
+  vec2 lo=(cell-a/m)/vec2(64.,192.),hi=(cell+1.+d/n)/vec2(64.,192.);
+  return mix(mix(texture(tex,lo),texture(tex,vec2(hi.x,lo.y)),n.x),
+             mix(texture(tex,vec2(lo.x,hi.y)),texture(tex,hi),n.x),n.y);
+}
+float reconstruct(sampler2D s,sampler2D fine,vec4 box,int offset){
+  vec2 xy=box.xy+screen*box.zw;
+  float width=float(textureSize(s,0).x);
+  // A world-space crossfade smears a fast, compact eye into two warm spots.
+  // Trace the footprint back to its own endpoint, tapered into the canopy.
+  // Archived tiles already follow the storm, so never move them twice.
+  if(periodic>.5&&phase>0.&&phase<1.){
+    vec2 displacement=vec2(0.);
+    float best=0.;
+    for(int n=0;n<3;n++){
+      int j=n+offset;
+      if(profile[j].w<=0.)continue;
+      vec2 d=xy-grid[j].xy-motion[j];
+      d.x-=width*round(d.x/width);
+      float q=length(d*grid[j].zw)*profile[j].z;
+      float weight=(1.-smoothstep(1.5,4.4,q))*smoothstep(.03,.40,profile[j].w);
+      if(weight>best){displacement=weight*motion[j];best=weight;}
+    }
+    xy-=displacement;
+  }
+  float coarse=base(s,xy);
+  for(int n=0;n<3;n++){
+    int j=n+offset;
+    vec4 g=grid[j],p=profile[j],a=air[j];
+    if(p.w<=0.)continue;
+    vec2 delta=xy-g.xy;
+    delta.x-=width*round(delta.x/width)*periodic;
+    vec2 d=delta*g.zw,ij=p.xy+d;
+    float edge=max(abs(ij.x-32.),abs(ij.y-32.));
+    float q=length(d)*p.z;
+    if(edge>=29.||q>3.2)continue;
+    vec4 measured=column(fine,ij+vec2(0.,64.*float(n)));
+    float water=pow(measured.r*255./79.,2.),low=pow(measured.g*255./450.,2.);
+    float top=cloudTopTemperature(water,measured.b,a.x,measured.a*127.5-70.,a.y);
+    float lowTop=a.y-6.2*(.45+.95*low/(low+.08));
+    float sea=radiance((a.y+100.)/160.),shallow=radiance((lowTop+100.)/160.);
+    float nested=mix(radiance((top+100.)/160.),mix(shallow,sea,exp(-2.8*low)),exp(-2.8*water));
+    float resolve=p.w*(1.-smoothstep(20.,29.,edge))*(1.-smoothstep(1.14,3.2,q));
+    // The large-scale canopy contains the overlying detrained ice. Do not
+    // erase it in a marginally organized or newly formed inner circulation.
+    float roof=smoothstep(.14,.95,water)*smoothstep(.14,.64,measured.b);
+    float parent=radiance(coarse);
+    float transmission=exp(-roof*a.z);
+    if(parent<nested)nested=mix(parent,nested,transmission);
+    coarse=brightness(mix(parent,nested,resolve));
+  }
+  return coarse;
+}
+void main(){
+  float x;
+  if(phase<=0.)x=reconstruct(previous,small0,src0,0);
+  else if(phase>=1.)x=reconstruct(current,small1,src1,3);
+  else{
+    float a=radiance(reconstruct(previous,small0,src0,0)),b=radiance(reconstruct(current,small1,src1,3));
+    x=brightness(mix(a,b,phase));
+  }
+  // A detector footprint covers a narrow interval of a class boundary.
+  // Integrate just that subpixel span, without smudging whole colour bands.
+  float stepT=clamp(.29*fwidth(x),0.,.004);
+  vec2 q=vec2((x*1023.+.5)/1024.,.5),d=vec2(stepT,0.);
+  result=.5*texture(lut,q)+.25*(texture(lut,q+d)+texture(lut,q-d));
+}`;
+
+export class ThermalView{
+  constructor(world=false){
+    const canvas=this.canvas=document.createElement('canvas');
+    const g=this.g=canvas.getContext('webgl2',{antialias:false,alpha:false,depth:false,stencil:false});
+    if(!g)throw Error('No WebGL2 thermal reconstruction');
+    const p=g.createProgram();
+    for(const [type,source] of [[g.VERTEX_SHADER,vertex],[g.FRAGMENT_SHADER,fragment]]){
+      const s=g.createShader(type);
+      g.shaderSource(s,source);g.compileShader(s);
+      if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));
+      g.attachShader(p,s);g.deleteShader(s);
+    }
+    g.linkProgram(p);
+    if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));
+    g.useProgram(p);
+    this.u={};
+    for(const key of ['src0','src1','phase'])this.u[key]=g.getUniformLocation(p,key);
+    this.sources=[];
+    if(world){this.motion=new Float32Array(12);this.u.motion=g.getUniformLocation(p,'motion')}
+    g.uniform1f(g.getUniformLocation(p,'periodic'),Number(world));
+    for(const key of ['grid','profile','air']){
+      this.u[key]=g.getUniformLocation(p,key);this[key]=new Float32Array(24);
+    }
+    this.textures=['previous','current','lut','small0','small1'].map((key,i)=>{
+      const tex=g.createTexture();
+      g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,tex);
+      g.uniform1i(g.getUniformLocation(p,key),i);
+      if(i>=3)g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,64,192);
+      g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,world&&i<2?g.REPEAT:g.CLAMP_TO_EDGE);
+      g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
+      for(const k of [g.TEXTURE_MIN_FILTER,g.TEXTURE_MAG_FILTER])g.texParameteri(g.TEXTURE_2D,k,g.LINEAR);
+      return tex;
+    });
+    g.pixelStorei(g.UNPACK_ALIGNMENT,1);g.disable(g.DITHER);
+  }
+  upload(slot,source,profiles){
+    const g=this.g;
+    g.activeTexture(g.TEXTURE0+slot);g.bindTexture(g.TEXTURE_2D,this.textures[slot]);
+    if(this.sources[slot]===source)return;
+    if(source.samples){
+      const data=new Uint8Array(2*source.samples.length);
+      for(let i=0;i<source.samples.length;i++){
+        data[i*2]=source.samples[i]>>>8;data[i*2+1]=source.samples[i]&255;
+      }
+      g.texImage2D(g.TEXTURE_2D,0,g.RG8,source.width,source.height,0,g.RG,g.UNSIGNED_BYTE,data);
+    }else g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,source);
+    const start=12*slot;
+    this.profile.fill(0,start,start+12);
+    g.activeTexture(g.TEXTURE3+slot);
+    for(let i=0;i<Math.min(3,profiles?.length||0);i++){
+      const p=profiles[i],j=start+i*4;
+      if(p.data?.length!==64*64*4||!Number.isFinite(p.sea))continue;
+      const f=Math.max(0,Math.min(1,(p.eye-.1)/.38));
+      this.grid.set([p.x,p.y,p.dx,p.dy],j);
+      this.profile.set([p.px,p.py,p.scale,p.weight*f*f*(3-2*f)],j);
+      this.air.set([p.trop,p.sea,p.iceDepth||0,0],j);
+      g.texSubImage2D(g.TEXTURE_2D,0,0,i*64,64,64,g.RGBA,g.UNSIGNED_BYTE,p.data);
+    }
+    this.sources[slot]=source;
+  }
+  draw(ctx,layer,a,b,t,rect,width,height,dpr=1,attachments){
+    const {g,canvas,u}=this;
+    if(g.isContextLost())throw Error('Thermal context lost');
+    if(this.sources[1]===a&&this.sources[0]!==a){
+      this.sources.reverse();
+      for(const n of [0,3])[this.textures[n],this.textures[n+1]]=[this.textures[n+1],this.textures[n]];
+      for(const data of [this.grid,this.profile,this.air])data.copyWithin(0,12);
+      this.sources[1]=null;
+    }
+    for(let i=3;i<5;i++){g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,this.textures[i])}
+    const prior=attachments?.get(a)??a.profiles,next=attachments?.get(b)??b.profiles;
+    this.upload(0,a,prior);this.upload(1,b,next);
+    if(this.motion&&t>0&&t<1){
+      const m=this.motion;m.fill(0);
+      for(let i=0;i<Math.min(3,prior?.length||0);i++){
+        const p=prior[i],j=next?.findIndex(q=>q.id===p.id)??-1;
+        if(j<0||j>=3)continue;
+        const q=next[j],x=q.x-p.x,dx=x-a.width*Math.round(x/a.width),dy=q.y-p.y;
+        m[i*2]=t*dx;m[i*2+1]=t*dy;
+        m[6+j*2]=(t-1)*dx;m[7+j*2]=(t-1)*dy;
+      }
+      g.uniform2fv(u.motion,m);
+    }
+    for(const key of ['grid','profile','air'])g.uniform4fv(u[key],this[key]);
+    if(this.layer!==layer){
+      g.activeTexture(g.TEXTURE2);
+      g.texImage2D(g.TEXTURE_2D,0,g.RGBA,1024,1,0,g.RGBA,g.UNSIGNED_BYTE,enhancementTexture(layer));
+      this.layer=layer;
+    }
+    const ratio=Math.min(dpr,Math.sqrt(3000000/(width*height)));
+    const w=Math.round(width*ratio),h=Math.round(height*ratio);
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+    g.viewport(0,0,w,h);
+    g.uniform4fv(u.src0,rect(a));g.uniform4fv(u.src1,rect(b));g.uniform1f(u.phase,t);
+    g.drawArrays(g.TRIANGLES,0,3);
+    ctx.drawImage(canvas,0,0,width,height);
+  }
+  dispose(){this.sources=[];this.g.getExtension('WEBGL_lose_context')?.loseContext()}
+}

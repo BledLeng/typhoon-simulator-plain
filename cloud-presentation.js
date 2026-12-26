@@ -1,9 +1,22 @@
 import { CloudCompositor } from './cloud-compositor.js?v=global-39';
+import { SatelliteView } from './satellite-view.js';
+import { ThermalView } from './thermal-view.js';
+import { temperatureTable } from './infrared-archive.js';
 
 function surface(w, h) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   return c;
+}
+
+// Used only if the main thread loses WebGL after receiving packed bytes.
+function fallbackImage(source,layer){
+  const c=surface(source.width,source.height),ctx=c.getContext('2d');
+  ctx.drawImage(source,0,0);
+  const img=ctx.getImageData(0,0,c.width,c.height),p=img.data;
+  const lut=new Uint32Array(temperatureTable(layer).buffer),out=new Uint32Array(p.buffer);
+  for(let i=0,k=0;i<out.length;i++,k+=4)out[i]=lut[p[k]*256+p[k+1]];
+  ctx.putImageData(img,0,0);return c;
 }
 
 // Both inputs have the same dimensions. Interpolate premultiplied colors;
@@ -22,7 +35,45 @@ export class CloudPresentation {
     this.fromView = new CloudCompositor(); this.toView = new CloudCompositor();
     this.serial = 0; this.frameId = 0; this.alpha = 1; this.lastPaint = -Infinity;
   }
-  accept(frame, now) {
+  // Keep one early arrival so irregular half-hour solves cannot restart an
+  // unfinished blend. Never queue an edit, a pause or a different product.
+  accept(frame, now, paused=false, rate=1) {
+    const hour=frame.fieldHours??frame.hours;
+    const step=!paused && frame.layer!=='snow' &&
+      frame.layer===this.layer && hour>this.receivedHour && hour-this.receivedHour<.501 &&
+      now-this.receivedAt<1400 && rate===this.rate;
+    this.receivedHour=hour;
+    const interval=now-this.receivedAt;
+    this.receivedAt=now;this.rate=rate;
+    if(!step){
+      this.queued?.bitmap?.close?.();this.queued=null;
+      this.period=0;
+      this.install(frame,now,0);
+      this.paint(now,true);return;
+    }
+    // Lock cadence to the solver, not the duration of the last individual
+    // job. A small phase reserve absorbs scheduling and environment updates.
+    const nominal=500/Math.max(1,rate);
+    const prior=this.period||Math.max(nominal,Math.min(interval,nominal*3));
+    this.period=Math.max(nominal,prior+.16*(Math.min(interval,prior*2)-prior));
+    if(this.queued)this.advance(this.nextStart);
+    const slack=Math.min(52,this.period*.48);
+    const end=this.started+this.duration;
+    this.nextStart=Math.max(now,Math.min(now+slack*1.45,end));
+    this.nextDuration=this.period+.38*(slack-(this.nextStart-now));
+    this.queued=frame;this.active=true;
+  }
+  advance(now){
+    if(this.queued && now>=this.nextStart){
+      this.install(this.queued,this.nextStart,this.nextDuration);this.queued=null;
+    }
+  }
+  finish(now){
+    if(!this.active)return false;
+    if(this.queued)this.advance(this.nextStart);
+    this.duration=0;return this.paint(now,true);
+  }
+  install(frame,now,duration) {
     // Workers only publish whole-world frames. Keep the transferred bitmap
     // as the source instead of decoding it onto another full-world canvas.
     let image = frame.bitmap;
@@ -32,11 +83,19 @@ export class CloudPresentation {
         new Uint8ClampedArray(frame.buffer),frame.width,frame.height),0,0);
     }
     const a = this.previous, b = this.current;
-    const transition = b && frame.layer === this.layer &&
+    const transition = b && !!frame.detector===this.detector && frame.layer!=='snow' && frame.layer === this.layer &&
       image.width === b.width && image.height === b.height;
+    this.fromStorms=transition?this.storms:null;
+    this.storms=frame.storms;
+    this.fromHour=transition?this.hour:frame.fieldHours;
+    this.hour=frame.fieldHours;
+    this.detector=!!frame.detector;
+    if(this.detector)(this.thermalData??=new WeakMap()).set(image,frame.profiles);
+    this.prior=transition&&this.channels?this.channels:frame.channels;
+    this.channels=frame.channels;
     let from = image, fromId = this.frameId+1;
     if (transition) {
-      if (this.alpha >= 1 || a === b) {
+      if (this.alpha >= 1 || a === b || this.detector || (this.channels&&this.detail)) {
         from = b; fromId = this.frameId; [this.fromView,this.toView] = [this.toView,this.fromView];
       } else if (this.alpha <= 0) {
         from = a; fromId = this.fromId;
@@ -54,20 +113,49 @@ export class CloudPresentation {
     if (b !== a && b !== from) b?.close?.();
     this.frameId++; this.fromId = fromId;
     this.previous = from; this.current = image; this.layer = frame.layer;
-    this.duration = transition ? Math.min(1000,Math.max(1000/24,now-this.started)) : 0;
-    this.started = now; this.lastPaint = -Infinity; this.paint(now,true);
+    this.duration = transition ? duration : 0;
+    this.started = now;
   }
   paint(now, force = false) {
-    const dt = 1000/24;
-    if (!this.current || (!force && (!this.active || now-this.lastPaint < dt))) return false;
-    this.lastPaint = !force && Number.isFinite(this.lastPaint) ? now-((now-this.lastPaint)%dt) : now;
+    const dt = 1000/(this.rate>1 ? 60 : 30);
+    if (!this.current || (!force && (!this.active || now-this.lastPaint < dt-.7))) return false;
+    if(this.queued)this.advance(now);
+    this.lastPaint = !force && Number.isFinite(this.lastPaint) ?
+      this.lastPaint+dt*Math.floor((now-this.lastPaint+.7)/dt) : now;
     this.alpha = this.duration ? Math.min(1, Math.max(0,(now-this.started)/this.duration)) : 1;
-    this.active = this.alpha < 1; this.serial++; return true;
+    this.active = this.alpha < 1||!!this.queued; this.serial++; return true;
   }
   draw(ctx, bounds, width, height) {
     const dpr = Math.min(2,Math.max(1,ctx.canvas.width/width));
-    const view = (compositor,image,id) => compositor.resolveWorlds(
-      bounds.map(box => [{ ...box, image }]),width,height,dpr,id);
+    if(this.detector&&bounds.length&&!this.noThermal){
+      try{
+        const thermal=this.thermal??=new ThermalView(true);
+        const {a,b}=bounds[0],sx=this.current.width/(b.x-a.x),sy=this.current.height/(b.y-a.y);
+        const rect=()=>[-a.x*sx,-a.y*sy,width*sx,height*sy];
+        thermal.draw(ctx,this.layer,this.previous,this.current,this.alpha,rect,width,height,dpr,this.thermalData);
+        return;
+      }catch(e){
+        console.warn('Thermal map fallback:',String(e));this.thermal?.dispose();this.thermal=null;this.noThermal=true;
+      }
+    }
+    if(this.channels&&bounds.length&&!this.disabled){
+      try{
+        this.detail??=new SatelliteView(this.channels.seed);
+        this.detail.draw(ctx,this,bounds[0],width,height,dpr);
+        return;
+      }catch(e){
+        console.warn('Satellite detail unavailable',String(e));
+        this.detail?.dispose();this.detail=null;this.disabled=true;
+      }
+    }
+    const view = (compositor,image,id) => {
+      if(this.detector){
+        const cache=this.decoded??=new WeakMap();
+        if(!cache.has(image))cache.set(image,fallbackImage(image,this.layer));
+        image=cache.get(image);
+      }
+      return compositor.resolveWorlds(bounds.map(box => [{...box,image}]),width,height,dpr,id);
+    };
     const t = this.alpha;
     if (t <= 0 || t >= 1 || this.previous === this.current) {
       const image = t <= 0 ? view(this.fromView,this.previous,this.fromId) : view(this.toView,this.current,this.frameId);

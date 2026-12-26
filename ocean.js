@@ -7,7 +7,9 @@ export class Ocean {
   }
   value(index, hours) {
     const cell = this.cells.get(index);
-    return cell ? cell.cooling * Math.exp(-Math.max(0, hours - cell.hours) / 240) : 0;
+    if (!cell) return 0;
+    const age = Math.max(0,hours-cell.hours);
+    return cell.skin * Math.exp(-age/48) + cell.mixed * Math.exp(-age/cell.recovery);
   }
   sample(lon, lat, hours) {
     const x = (lon - this.west) / this.step - .5, y = (lat - this.south) / this.step - .5;
@@ -25,7 +27,14 @@ export class Ocean {
     const offsetX = speed > 1 ? storm.v / speed * sigma * .3 * sign : 0;
     const offsetY = speed > 1 ? -storm.u / speed * sigma * .3 * sign : 0;
     const cx = (storm.lon - this.west) / this.step - .5, cy = (storm.lat - this.south) / this.step - .5;
-    const rx = Math.ceil(radius / (111.2 * cos * this.step)), ry = Math.ceil(radius / (111.2 * this.step));
+    const rx = Math.ceil((radius+Math.abs(offsetX)) / (111.2*cos*this.step));
+    const ry = Math.ceil((radius+Math.abs(offsetY)) / (111.2*this.step));
+    const depth = Math.max(12, env.depth26 ?? 65);
+    const resistance = Math.sqrt(65/depth) * 55 / (env.ohc + 30);
+    const forcing = .16 * (storm.wind / 55)**3 * resistance;
+    const recovery = 132 + depth * 1.6;
+    const entrained = .56 + .35 / (1 + (speed/22)**2);
+    const limit = Math.max(.1, Math.min(7.5, (env.sst ?? 29) + (env.cooling ?? 0) - 19));
     for (let y = Math.max(0, Math.floor(cy - ry)); y <= Math.min(this.height - 1, Math.ceil(cy + ry)); y++)
       for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
         const dx = (x - cx) * 111.2 * cos * this.step - offsetX, dy = (y - cy) * 111.2 * this.step - offsetY;
@@ -34,9 +43,15 @@ export class Ocean {
         const index = y * this.width + ((x % this.width) + this.width) % this.width;
         if (!this.land.has(index)) this.land.set(index, this.isLand(this.west + (x + .5) * this.step, this.south + (y + .5) * this.step));
         if (this.land.get(index)) continue;
-        const cooling = .16 * (storm.wind / 55) ** 3 * 55 / (env.ohc + 30) * Math.exp(-r2 / (2 * sigma * sigma));
-        const old = this.value(index, hours);
-        this.cells.set(index, { cooling: Math.min(6, old + cooling * dt * (1 - old / 6)), hours });
+        const old = this.cells.get(index);
+        const age = old ? Math.max(0,hours-old.hours) : 0;
+        const skin = old ? old.skin*Math.exp(-age/48) : 0;
+        const mixed = old ? old.mixed*Math.exp(-age/old.recovery) : 0;
+        const rate = forcing * Math.exp(-r2/(2*sigma*sigma));
+        // Integrate finite heat availability analytically instead of clipping
+        // the Euler increment. The two reservoirs recover independently.
+        const change = Math.max(0,limit-skin-mixed) * -Math.expm1(-rate*dt/limit);
+        this.cells.set(index, {skin:skin+change*(1-entrained), mixed:mixed+change*entrained, recovery, hours});
       }
   }
   snapshot(hours) {

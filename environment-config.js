@@ -7,7 +7,7 @@ export const ENV_CONTROLS = [
   { key: 'shear', label: '背景风切变', min: 0, max: 40, step: 1, unit: 'm/s', group: '基础' },
   { key: 'mixedLayer', label: '暖水层深度', min: 15, max: 160, step: 5, unit: 'm', group: '基础' },
   { key: 'genesisMultiplier', label: '气旋生成概率倍率', min: .25, max: 4, step: .25, unit: '×', group: '基础' },
-  { key: 'seasonDay', label: '季节（年内日）', min: 1, max: 365, step: 1, unit: '日', group: '基础' },
+  { key: 'seasonDay', label: '起始日期', min: 1, max: 365, step: 1, unit: '日', group: '基础' },
   { key: 'upperCold', label: '高空冷涡强度', min: 0, max: 3, step: .1, unit: '×', group: '环流' },
   { key: 'monsoon', label: '季风槽强度', min: 0, max: 20, step: 1, unit: 'km/h', group: '环流' },
   { key: 'ridgePressure', label: '副高背景气压', min: 1010, max: 1035, step: 1, unit: 'hPa', group: '环流' },

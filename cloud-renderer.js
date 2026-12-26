@@ -1,35 +1,111 @@
 import {say,t,stormText} from './i18n.js';
-import { MoistAtmosphere, FIELD_BOUNDS } from './cloud-field.js?v=eye-low-44';
+import {CloudArchive} from './cloud-archive.js';
+import {CloudDetails} from './cloud-detail.js?v=cold-towers-52';
+import {pressureRange} from './pressure-field.js';
+import {visibleChannels} from './cloud-sampling.js';
+import {precipitationField} from './precipitation.js';
+import {precipitationPixels} from './precipitation-renderer.js';
+import {packFields,resumeFields} from './field-checkpoint.js';
+import { MoistAtmosphere, FIELD_BOUNDS } from './cloud-field.js?v=cold-towers-52';
+import {winterTerrain} from './cold-surge.js';
+import {surfaceSnapshot,winterProbe} from './snow.js';
+import { mapLabel } from './map-cartography.js';
 import { systemLabel, isHighLatitudeSystem, visibleSystem, toKnots, destination } from './simulation.js?v=eye-42';
 import { circulationState, polarBoundary } from './circulation.js';
 import { drawWrappedContour } from './wind-contour.js';
 import { CloudPresentation } from './cloud-presentation.js?v=global-39';
-import { cloudSolutionKey, cloudDispatchInterval } from './cloud-clock.js';
+import { CLOUD_STEP_HOURS, cloudSolutionKey, cloudDispatchInterval, cloudStepCost } from './cloud-clock.js';
 import { stormRingGeometry } from './wind-rings.js?v=eye-42';
-import { isInfrared } from './satellite-scales.js?v=eye-low-44';
+import { isInfrared } from './satellite-scales.js?v=eyewall-45';
 import { trackLabel } from './storm-identifiers.js';
-import { CpuWorldObserver } from './world-cloud-reference.js?v=eye-low-44';
+import { CpuWorldObserver } from './world-cloud-reference.js?v=cold-towers-52';
 import {solarPosition,TerminatorLine} from './day-night.js?v=global-39';
 
 export class CloudRenderer {
-  constructor(invalidate, simulation, makeLandMask) {
+  constructor(invalidate, simulation, makeLandMask, checkpoint, collect) {
     this.invalidate = invalidate; this.simulation = simulation; this.layer = 'cloud';
     this.pending = false; this.lastRequest = -Infinity; this.lastHours = -1; this.lastLayer = null;
     this.showWindRings = true; this.frameCount = 0;
     this.patches = [];
     this.presentation = new CloudPresentation();
     this.terminator=new TerminatorLine();
+    this.collecting=collect;
     const width = 640, height = 512;
     const land = makeLandMask(width, height, FIELD_BOUNDS);
+    const local=()=>{
+      this.worker?.terminate();this.worker=null;
+      this.pending=false;this.revision=null;
+      const mask=land.byteLength?land:makeLandMask(width,height,FIELD_BOUNDS);
+      const f=this.fallback=new MoistAtmosphere(simulation.seed,width,height,mask);
+      f.terrain=winterTerrain(simulation.elevation);
+      this.lastCandidates=checkpoint?.lastCandidates??-Infinity;
+      if(checkpoint){
+        const saved=resumeFields(f,checkpoint,simulation.env,this.collecting);
+        this.archive=saved.archive;this.details=saved.details;
+      }else{
+        this.details=new CloudDetails(f);
+        if(this.collecting)this.archive=new CloudArchive();
+      }
+      this.cpuSky=new CpuWorldObserver(f);
+    };
     try {
-      this.worker = new Worker(new URL('./cloud-worker.js?v=eye-low-44', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL('./cloud-worker.js?v=cold-towers-52', import.meta.url), { type: 'module' });
       this.worker.onmessage = ({ data }) => this.accept(data);
-      this.worker.onerror = event => this.fail(event.message);
-      this.worker.postMessage({ type: 'init', seed: simulation.seed, width, height, land: land.buffer }, [land.buffer]);
-    } catch {
-      this.fallback = new MoistAtmosphere(simulation.seed, width, height, land);
-      this.cpuSky=new CpuWorldObserver(this.fallback);
-    }
+      // Worker creation can also fail asynchronously under a restrictive
+      // content policy. Never restart an already-running world from scratch.
+      this.worker.onerror=event=>{
+        event.preventDefault();
+        try{local();this.invalidate()}catch(e){this.fail(e)}
+      };
+      this.worker.postMessage({ type: 'init', seed: simulation.seed, width, height, land: land.buffer,
+        terrain:winterTerrain(simulation.elevation),checkpoint,env:simulation.env,collect }, [land.buffer]);
+    }catch{local()}
+  }
+  enableArchive(enabled){
+    if(this.collecting===enabled)return;
+    this.collecting=enabled;
+    if(this.worker)this.worker.postMessage({type:'archive',enabled});
+    else this.archive=enabled?new CloudArchive():null;
+  }
+  async observations(storm,past=false){
+    if(past)return this.worker?this.request({type:'plates',past:true,storm:{id:storm.id}}):this.archive?.past(storm.id)||[];
+    await this.flush();
+    const hour=this.simulation.hours;
+    if(!this.worker)return (this.archive||new CloudArchive()).read(this.fallback,this.details,storm,hour,this.cpuSky);
+    return this.request({type:'plates',hour,storm});
+  }
+  async flush(){
+    // The map is paused. Drain the previous solve and publish any pending
+    // insertion/environment change before reading back its matching columns.
+    const deadline=performance.now()+15000;
+    this.paused=true;
+    do{
+      if(this.error||performance.now()>deadline)throw Error('Atmosphere unavailable');
+      if(!this.pending)this.update(performance.now());
+      if(this.pending)await new Promise(resolve=>setTimeout(resolve,16));
+    }while(this.pending||this.revision!==cloudSolutionKey(this.simulation,this.layer));
+  }
+  async checkpoint(){
+    await this.flush();
+    if(!this.worker)return structuredClone(packFields(this.fallback,this.details,this.archive,this.lastCandidates));
+    return this.request({type:'checkpoint'});
+  }
+  request(payload){
+    return new Promise((resolve,reject)=>{
+      const {port1,port2}=new MessageChannel();
+      const timer=setTimeout(()=>{port1.close();reject(Error('timeout'))},10000);
+      port1.onmessage=({data})=>{
+        clearTimeout(timer);port1.close();
+        if(data.result)resolve(data.result);else reject(Error(data.error));
+      };
+      this.worker.postMessage({...payload,port:port2},[port2]);
+    });
+  }
+  dispose(){
+    this.presentation.detail?.dispose();
+    this.presentation.thermal?.dispose();
+    this.worker?.terminate();
+    for(const image of new Set([this.presentation.previous,this.presentation.current,this.presentation.queued?.bitmap]))image?.close?.();
   }
   fail(message) {
     this.pending = false; this.error = String(message); this.worker?.terminate(); this.worker = null;
@@ -37,6 +113,7 @@ export class CloudRenderer {
   }
   accept(data) {
     this.pending = false;
+    if(this.worker&&this.lastHours<0)this.worker.onerror=event=>this.fail(event.message);
     if (data.error) { this.fail(data.error); return; }
     if (data.inspectionOnly) { this.inspection = data.inspection; this.invalidate(); return; }
     if(data.layer==='day-night'){
@@ -44,12 +121,33 @@ export class CloudRenderer {
       this.sunFrom=this.lastLayer==='day-night'&&season===this.sunSeason?this.displayedSunHours():hours;
       this.sunTo=hours;this.sunSeason=season;
     }
-    this.presentation.accept(data, performance.now());
-    this.lastHours = data.hours; this.lastLayer = data.layer; this.frameCount++; this.workerFrames = (this.workerFrames || 0) + 1;
+    const serial=this.presentation.serial;
+    data.storms=this.requestedStorms;
+    this.presentation.accept(data, performance.now(),this.paused,this.requestedRate);
+    this.patches=data.channels?.meshes??[];
+    if(data.surface){
+      const {width,height,cover}=data.surface;
+      if(!this.snowCanvas){
+        const canvas=this.snowCanvas=document.createElement('canvas');
+        canvas.width=width;canvas.height=height;
+        this.snowImage=canvas.getContext('2d').createImageData(width,height);
+        new Uint32Array(this.snowImage.data.buffer).fill(0x00ffeddb);
+      }
+      const rgba=this.snowImage.data;
+      for(let i=0;i<cover.length;i++)rgba[4*i+3]=cover[i]*.86;
+      this.snowCanvas.getContext('2d').putImageData(this.snowImage,0,0);
+      this.snowCanvas.version=this.frameCount;
+    }
+    this.rain=data.rain;
+    this.winter=data.winter;
+    this.lastHours = data.hours; this.lastLayer = data.layer;
+    if(serial!==this.presentation.serial)this.frameCount++;
+    this.workerFrames = (this.workerFrames || 0) + 1;
     this.workMs = data.workMs || 0;
-    this.workMeanMs = this.workMeanMs === undefined ? this.workMs : this.workMeanMs + (this.workMs - this.workMeanMs) / 48;
+    this.workMeanMs = cloudStepCost(this.workMeanMs, this.workMs, this.fieldHours, data.fieldHours ?? data.hours);
     this.fieldHours = data.fieldHours ?? data.hours;
     this.kernel = data.kernel || 'js-reference';
+    this.lanes = data.lanes || 1;
     this.pressureRange = data.pressureRange || null;
     this.inspection = data.inspection;
     const byId = new Map(data.diagnostics.map(d => [d.id, d]));
@@ -64,16 +162,26 @@ export class CloudRenderer {
         s.landEnergy = d.landEnergy;
         s.fieldCoreSymmetry = d.coreResolved ? d.coreSymmetry : null;
         s.fieldCoreCloud = d.coreResolved ? d.coreCloud : null;
+        s.fieldHeating = d.coreResolved ? d.coreHeating : null;
       }
     }
+    const current=!!data.candidates?.length&&this.revision===cloudSolutionKey(this.simulation,this.layer);
     for (const candidate of data.candidates || []) {
       if (this.simulation.systems.length >= 128) break; // reserve user-created slots
       this.simulation.add('cloud', candidate.lon, candidate.lat, { ...candidate, injected: false });
     }
+    // A diagnostic marker describes existing condensate, not an insertion.
+    // It must not force a second full solve at exactly the same time.
+    if(current){
+      this.revision=cloudSolutionKey(this.simulation,this.layer);
+      this.requestedCount=this.simulation.systems.length;
+    }
     this.invalidate();
+    if(this.worker)this.onPublish?.();
   }
-  update(now) {
-    if (this.presentation.paint(now)) {
+  update(now,dispatchOnly=false) {
+    // Only advance the visual clock on display ticks, not on a worker callback.
+    if (!dispatchOnly && (this.paused ? this.presentation.finish?.(now) : this.presentation.paint(now))) {
       this.frameCount++; this.invalidate();
     }
     const interval = cloudDispatchInterval(this.workMeanMs, this.requestedRate);
@@ -94,7 +202,12 @@ export class CloudRenderer {
     // A paused map has no future animation tick to service a throttled menu
     // selection. Let layer/season edits publish immediately, still single-flight.
     const edited=this.requestedLayer!==this.layer||this.requestedEnvironment!==sim.env.revision;
-    if (!edited && now - this.lastRequest < interval) return;
+    const inserted = this.requestedCount !== sim.systems.length;
+    // A complete tick already earned by SimulationClock must not wait again
+    // for a slow past solve. pending above still limits the queue to one.
+    const due=sim.hours+1e-8>=this.fieldHours+CLOUD_STEP_HOURS;
+    if (!due && !inserted && !edited && now - this.lastRequest < interval && !this.paused) return;
+    this.requestedCount = sim.systems.length;
     this.requestedLayer=this.layer;this.requestedEnvironment=sim.env.revision;
     this.revision = revision;
     // Keep the fractional deadline: e.g. 48 numerical ticks/s on a 60Hz
@@ -104,24 +217,50 @@ export class CloudRenderer {
     this.probeKey = this.probe ? `${this.probe.lon}:${this.probe.lat}` : '';
     const data = { hours: sim.hours, env: sim.env, layer: this.layer, probe: this.probe, view: this.view, selectedId: sim.selectedId, ocean: sim.ocean.snapshot(sim.hours),
       systems: sim.systems.map(({ trail, ...s }) => s) };
+    this.requestedStorms=new Map(data.systems.filter(s=>s.kind!=='cloud').map(s=>[s.id,s]));
     if (this.worker) this.worker.postMessage(data);
     else {
       try {
-        this.fallback.setOcean(data.ocean);
-        this.fallback.advance(Math.max(0, sim.hours - this.fallback.time), sim.env, data.systems);
-        this.cpuSky.update(this.fallback,data.systems);
-        const cloud=this.layer==='cloud'||this.layer==='day-night'||this.layer==='convection'||isInfrared(this.layer);
-        const sky=cloud?this.cpuSky:this.fallback;
-        this.accept({ width: sky.width, height: sky.height,
-          buffer: sky.pixels(this.layer).buffer, hours: this.fallback.time,
-          diagnostics: this.fallback.diagnostics(data.systems), inspection: this.fallback.inspect(this.probe), layer: this.layer });
+        const f=this.fallback,details=this.details;
+        f.setOcean(data.ocean);
+        const steps=Math.floor((Math.max(0,sim.hours-f.time)+1e-8)/CLOUD_STEP_HOURS);
+        f.advance(steps*CLOUD_STEP_HOURS,sim.env,data.systems);
+        details.update(data.systems,sim.env,data.view,data.selectedId);
+        this.cpuSky.update(f,data.systems,details.patches);
+        this.archive?.record(f,details,data.systems,data.hours,this.cpuSky);
+        const cloud=['cloud','day-night','convection'].includes(this.layer)||isInfrared(this.layer);
+        const rain=this.layer==='precipitation'?precipitationField(f,details.patches):null;
+        const sky=cloud||rain?this.cpuSky:f;
+        const pixels=rain?precipitationPixels(sky.view,rain):sky.pixels(this.layer);
+        const channels=this.layer==='cloud'||this.layer==='day-night'?visibleChannels(f,details,data.systems):null;
+        const candidates=f.time-this.lastCandidates>=6?f.candidates(data.systems):[];
+        if(f.time-this.lastCandidates>=6)this.lastCandidates=f.time;
+        this.accept({channels,rain,candidates,surface:surfaceSnapshot(f),winter:winterProbe(f,this.layer),
+          width:sky.width,height:sky.height,buffer:pixels.buffer,hours:data.hours,fieldHours:f.time,seasonDay:f.seasonDay,
+          pressureRange:this.layer==='pressure'?pressureRange(data.systems):null,
+          diagnostics:details.diagnostics(data.systems),inspection:f.inspect(this.probe),layer:this.layer});
       } catch (error) { this.fail(error); }
     }
   }
   displayedSunHours(){
+    const p=this.presentation;
+    if(Number.isFinite(p.fromHour)&&Number.isFinite(p.hour))
+      return p.fromHour+(p.hour-p.fromHour)*p.alpha;
     return this.sunFrom+(this.sunTo-this.sunFrom)*this.presentation.alpha;
   }
-  draw(context, simulation, project, scale, width, height, drawCoasts) {
+  // Overlay coordinates, hit targets and numbers must belong to the same
+  // observation as the sky. Never write interpolated values into the solver.
+  displayed(s){
+    if(!s||this.paused||s.kind==='cloud')return s;
+    const p=this.presentation,b=p.storms?.get(s.id);
+    if(!b)return s;
+    const a=p.fromStorms?.get(s.id)??b,t=p.alpha;
+    const lon=a.lon+t*((b.lon-a.lon+540)%360-180);
+    return {...s,lon:lon>180?lon-360:lon< -180?lon+360:lon,
+      lat:a.lat+t*(b.lat-a.lat),wind:a.wind+t*(b.wind-a.wind),
+      pressure:a.pressure+t*(b.pressure-a.pressure),speed:a.speed+t*(b.speed-a.speed)};
+  }
+  draw(context, simulation, project, scale, width, height, drawCartography) {
     if (this.frameCount) {
       const origin = project(-180, 0, false).x, worldWidth = Math.PI * 2 * scale;
       const first = Math.floor(-origin / worldWidth), last = Math.floor((width - origin) / worldWidth);
@@ -130,12 +269,13 @@ export class CloudRenderer {
         const a = project(-180 + world * 360, 85, false), b = project(180 + world * 360, -85, false);
         worlds.push({ a, b });
       }
-      this.presentation.draw(context, worlds, width, height);
-      if(this.lastLayer==='day-night')
-        this.terminator.draw(context,solarPosition(this.displayedSunHours(),this.sunSeason),project,scale,width);
-      if (this.lastLayer?.startsWith('ir-')) drawCoasts?.();
+      if(this.lastLayer!=='snow')this.presentation.draw(context, worlds, width, height);
     }
-    const visible = simulation.systems.filter(visibleSystem);
+    drawCartography?.();
+    if (this.hideInfo) return;
+    if (this.frameCount && this.lastLayer === 'day-night')
+      this.terminator.draw(context, solarPosition(this.displayedSunHours(), this.sunSeason), project, scale, width);
+    const visible = simulation.systems.filter(visibleSystem).map(s=>this.displayed(s));
     if (this.showWindRings) {
       context.save(); context.strokeStyle = 'rgba(84, 70, 137, .5)'; context.lineWidth = 1.2; context.setLineDash([5, 7]);
       for (const pole of circulationState(simulation.env, simulation.hours).poles) {
@@ -183,26 +323,24 @@ export class CloudRenderer {
       context.lineWidth = 1.4; context.setLineDash([3, 4]); context.stroke(); context.setLineDash([]);
       if (this.showWindRings && s.kind !== 'anticyclone') this.drawRings(context, s, project, scale, width);
     }
-    context.textAlign = 'left'; context.textBaseline = 'middle';
     for (const s of visible) {
       if (isHighLatitudeSystem(s)) continue;
       const p = project(s.lon, s.lat), selected = s.id === simulation.selectedId;
       if (p.x < -100 || p.x > width + 100 || p.y < -30 || p.y > height + 30) continue;
       // Keep the eye unobstructed; hit testing still uses the circulation centre.
-      context.font = '600 11px -apple-system, sans-serif';
-      context.fillStyle = isInfrared(this.layer) ? '#edf4fa' : '#143b51';
-      context.shadowColor = isInfrared(this.layer) ? '#142536' : '#ffffff'; context.shadowBlur = 5;
-      context.fillText(`${t(trackLabel(s))} · ${stormText(systemLabel(s))}`, p.x + 15, p.y - 6);
-      context.font = '10px -apple-system, sans-serif';
-      context.fillText(`${Math.round(toKnots(s.wind))} kt${s.absorbedBy ? say(' · 正被吞并',' · merging') : s.fuji > .10 ? say(' · 双涡作用',' · binary interaction') : ''}`, p.x + 15, p.y + 9);
-      context.shadowBlur = 0;
+      const label = t(trackLabel(s)) + ' · ' + stormText(systemLabel(s));
+      const wind = Math.round(toKnots(s.wind))+' kt'+(s.absorbedBy ? say(' · 正被吞并',' · merging') : s.fuji>.1 ? say(' · 双涡作用',' · binary interaction') : '');
+      const left = p.x > width*.5 && width-p.x < 264;
+      const align = left ? 'right' : 'left';
+      const x = p.x+(left ? -18 : 18);
+      mapLabel(context,label,x,p.y-7,12,{color:'#fff',align,weight:650});
+      mapLabel(context,wind,x,p.y+10,11,{color:'#d7fffa',align});
       if (selected && simulation.heading !== null) {
         context.beginPath(); context.moveTo(p.x + Math.cos(simulation.heading) * 28, p.y - Math.sin(simulation.heading) * 28);
         context.lineTo(p.x + Math.cos(simulation.heading) * 54, p.y - Math.sin(simulation.heading) * 54);
         context.strokeStyle = '#fff1a9'; context.lineWidth = 2; context.stroke();
       }
     }
-    context.textBaseline = 'alphabetic';
   }
   drawRings(ctx, storm, project, scale, width) {
     // Cache geodesic vertices while only cloud interpolation/camera changes.

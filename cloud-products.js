@@ -1,7 +1,8 @@
 // Diagnostic products share one simulated atmosphere, not observed satellite data.
-import { isInfrared, scaleRGBA } from './satellite-scales.js?v=eye-low-44';
+import { isInfrared, scaleRGBA } from './satellite-scales.js?v=ott-magenta-48';
 import {solarPosition,daylight} from './day-night.js?v=global-39';
 import {lowCloudHeight} from './eye-low-cloud.js';
+import {cloudTopTemperature} from './cloud-thermodynamics.js?v=cold-towers-52';
 export const isCloudProduct = layer => layer === 'cloud' || layer === 'day-night' || layer === 'convection' || isInfrared(layer);
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
@@ -17,7 +18,7 @@ const radianceSample = temperature => {
 const maxRadiance = radiance(60);
 // Each enhancement is compiled once on first use, outside the pixel loop.
 const tables = new Map();
-function displayTable(layer) {
+export function displayTable(layer) {
   if (tables.has(layer)) return tables.get(layer);
   const conv = layer === 'convection', count = conv ? 1025 : 16384;
   const table = new Uint8ClampedArray(count * 4);
@@ -38,9 +39,7 @@ export function brightnessTemperature(surface, cloudTop, emissivity) {
 // Local condensation memory is a rate, not wind or cloud cover. Response at
 // modest rates matters: broad anvils and narrow active towers need not match.
 const activityOf = c => c > 0 ? c / (c + .045) : 0;
-const topOf = (water, activity, tropopause, temperature, surface) =>
-  Math.max(-90, Math.min(surface,temperature - 6.2 * Math.min(tropopause,
-    1.2 + 3 * water / (water + .6) + activity * (tropopause - 3))));
+const topOf = cloudTopTemperature;
 const emissivityOf = water => -Math.expm1(-water * 2.8);
 const surfaceOf = (field,i) => field.land[i] ? field.soilHeat[i] : field.envFields.sst[i] - field.seaCooling[i];
 function lowerRadiance(field,i,surface){
@@ -52,6 +51,11 @@ function lowerRadiance(field,i,surface){
 export function cloudDiagnostic(field,i,tropopauseKm) {
   const water = Math.max(0,field.water[i]), activity = activityOf(field.convection[i]), surface = surfaceOf(field,i);
   return {activity,surface,top:topOf(water,activity,tropopauseKm,field.temperature[i],surface),emissivity:emissivityOf(water)};
+}
+export function infraredIndex(field,i,tropopause,water=Math.max(0,field.water[i]),activity=activityOf(field.convection[i]),e=emissivityOf(water)){
+  const surface=surfaceOf(field,i), top=topOf(water,activity,tropopause,field.temperature[i],surface);
+  const mixed=lowerRadiance(field,i,surface)*(1-e)+radianceSample(top)*e;
+  return Math.round(clamp(mixed/maxRadiance,0,1)*16383);
 }
 export function cloudProductPixels(field,layer) {
   if(layer==='day-night')return dayNightPixels(field);
@@ -69,9 +73,7 @@ export function cloudProductPixels(field,layer) {
         color = Math.round(activity*e*1024)*4;
         pixels[k+3] = 255*e*(.35+.65*activity);
       } else {
-        const surface=surfaceOf(field,i), top=topOf(water,activity,tropopause,field.temperature[i],surface);
-        const mixed=lowerRadiance(field,i,surface)*(1-e)+radianceSample(top)*e;
-        color=Math.round(clamp(mixed/maxRadiance,0,1)*16383)*4;
+        color=infraredIndex(field,i,tropopause,water,activity,e)*4;
         const low=emissivityOf(Math.max(0,field.eyeWater?.[i]||0));
         pixels[k+3]=overlay ? (e+low*(1-e))*colors[color+3] : 255;
       }

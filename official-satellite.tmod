@@ -1,0 +1,11 @@
+{
+  "format": "circling.tmod",
+  "version": 1,
+  "id": "circling.satellite",
+  "name": "快速生成卫星云图",
+  "nameEn": "Satellite Studio",
+  "engine": "satellite",
+  "products": ["cloud", "ir-ott", "ir-rbtop", "convection"],
+  "fps": 8,
+  "extent": 1
+}
