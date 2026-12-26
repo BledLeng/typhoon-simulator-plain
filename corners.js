@@ -8,7 +8,7 @@ root.setProperty('--grab-shape',corners.css(36,5,2.5));
 // Only surfaces are measured. In particular, the map and animated cloud
 // canvases are not part of this list. New dialogs and plugin controls are.
 const surfaces=[
-  'button','.coffee-out','dialog','.surface','.environment-launcher','.map-state','.retry',
+  'button','.coffee-out','dialog','.surface','.map-state','.retry',
   '#notification','#environment-panel','#environment-editor','#spawn-menu',
   '#layer-menu','#satellite-scale','.rates','#rain-probe','#environment-editor nav',
   '#wind-quadrants','#search-scopes','#history-map','input','select',

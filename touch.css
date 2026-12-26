@@ -25,8 +25,8 @@
   #studio.coffee .studio-body {padding-inline:var(--pan-gutter)}
   #clear-stop {min-height:44px}
   #map { -webkit-touch-callout:none; }
-  #products,.map-tools .surface,.environment-launcher {padding:3px}
-  #products button,.map-tools button,.environment-launcher button,
+  #products,.map-tools .surface {padding:3px}
+  #products button,.map-tools button,
   #search button,#studio-close,#ranking-close,.panel-title button,
   #studio .plate-grid .choices button,#search-scopes button,#environment-editor nav button,
   .menu-content button,#time-rate,#environment-panel #weather-layer,#steer,#stop,
@@ -40,8 +40,8 @@
   }
   .range-slot input[type=range],#studio .plate-grid input[type=range] {height:44px;touch-action:pan-y}
   #spawn-menu .spawn-heading #random-radius {height:36px;min-width:50px}
-  #search {margin-top:var(--top);max-height:calc(100dvh - var(--top) - var(--bottom));overflow-y:auto}
-  #matches {max-height:min(60dvh,calc(100dvh - var(--top) - var(--bottom) - 128px))}
+  #search {margin-top:var(--top);overflow:hidden}
+  #matches {min-height:0;overscroll-behavior:contain}
   #studio {max-height:calc(100dvh - var(--top) - var(--bottom))}
   #studio .save-form input {font-size:16px}
   .photo-caption {max-height:calc(50% - var(--photo-height)/2 - var(--bottom) - 16px);overflow:hidden}
@@ -49,13 +49,11 @@
     #studio,#studio.plates,#environment-editor {
       padding-bottom:max(14px,var(--bottom));max-height:calc(100dvh - var(--top) - 10px)
     }
-    #language-toggle {display:none}
     #products #current-layer {display:block;max-width:calc(100vw - 338px)}
     #products #layer-toggle {padding:0 9px}
     #layer-toggle svg:first-child {display:block}
     #layer-toggle svg:last-child {display:block}
     .map-tools {bottom:calc(var(--bottom) + 150px)}
-    .environment-launcher {display:none}
     #products #current-layer {width:min(8em,calc(100vw - 244px));max-width:none}
   }
   @media (max-width:365px) {
@@ -77,39 +75,80 @@
   }
 }
 
-/* Touch-only motion. No animated filters or map snapshots. Leave translate
-   to the drag gesture; let the bottom sheet finish from its release point. */
-@media (pointer:coarse) and (prefers-reduced-motion:no-preference) {
-  @keyframes touch-rise {from {transform:translateY(12px);opacity:0}}
-  @keyframes touch-item {from {transform:translateY(5px);opacity:.2}}
-  @keyframes touch-icon {from {transform:scale(.72);opacity:.4}}
-  @keyframes touch-menu {from {transform:scale(.969);opacity:0}}
-  #home[open] .home-main {animation:touch-rise .32s var(--settle)}
-  #home[open] .home-actions {animation:touch-rise .29s .04s var(--settle) backwards}
-  body:not(:has(#home[open])) .simulation-clock,
-  #satellite-scale:not([hidden]),#steering:not([hidden]) {animation:touch-rise .25s var(--settle)}
-  #notification:not([hidden]),#scrub-label:not([hidden]),
-  #storm-details:not([hidden]),.environment-scroll [role=tabpanel]:not([hidden]) {
-    animation:touch-item .19s var(--settle)
+/* Only the results list scrolls; the IME covers, but never resizes, the map. */
+@media(pointer:coarse) {
+  #search[open] {
+    display:flex;flex-direction:column;inset:var(--top) 0 auto;margin:0 auto;
+    max-height:calc(100dvh - var(--top) - max(var(--bottom),var(--inset-ime,0px)))
   }
-  #pause svg,#products [aria-pressed=true] svg,.map-tools [aria-pressed=true] svg {
-    animation:touch-icon .25s var(--snap)
+  #search form,#search-scopes {flex:none}
+  :root[data-ime] #studio[open] {
+    inset-block:auto var(--inset-ime);
+    min-height:0;
+    max-height:calc(100dvh - var(--top) - var(--inset-ime));
+    scroll-padding:70px 0 14px
   }
-  #layer-toggle svg:last-child,#expand-storm svg {transition:transform .22s var(--settle)}
-  #layer-toggle[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
-  .segmented:not(.relayout) > .segment-fill {transition:transform .26s var(--snap),width .22s var(--settle)}
+  #search input,#studio input:not([type=range]) {font-size:16px}
+  @media(prefers-reduced-motion:no-preference) {
+    button:not(:disabled),summary {transition:filter .12s ease-out,box-shadow .12s ease-out}
+  }
+  button:active:not(:disabled),#home button:active:not(:disabled),summary:active {
+    transition-duration:0s;filter:brightness(.87);box-shadow:inset 0 0 0 100vmax #0d265023
+  }
+  #home #play-game:active {box-shadow:none}
+  #home:has(#play-game:active):not(.departing) :is(#home-projection,.home-poster) {filter:brightness(.86)}
+}
+
+/* A contextual menu grows around its trigger. A sheet moves as one plane;
+   individual items don't fire their own entrances on every data change. */
+#studio-actions {transform-origin:calc(100% - 24px) 0}
+#studio:is(.saves,.plugins) {transform-origin:16% 100%}
+#studio.coffee {transform-origin:94% 0}
+#studio.plates {transform-origin:76% 0}
+#search {transform-origin:12% 0}
+#environment-panel {transform-origin:50% 0}
+#environment-editor {transform-origin:100% 66%}
+#schedule {transform-origin:0 50%}
+@media(max-width:760px) {
+  #schedule {transform-origin:50% 0}
+  #environment-editor {transform-origin:50% 100%}
+}
+@media(prefers-reduced-motion:no-preference) {
+  @keyframes menu-open {from {scale:.85;opacity:0}}
+  @keyframes panel-open {from {scale:var(--near,.95);opacity:0}}
+  @keyframes appear {from {opacity:0}}
   #layer-menu:not([hidden]),#spawn-menu:not([hidden]),.share-menu:popover-open {
-    animation:touch-menu .17s var(--settle)
+    animation:menu-open .21s var(--open)
   }
+  #schedule:not([hidden]) {
+    animation:panel-open .22s var(--open)
+  }
+  #search-scopes:not([hidden]),#manual-values:not([hidden]),.setting [id^=adjust-]:not([hidden]),
+  #studio :is(.mod-tools,#save-run):not([hidden]),.option-command:not([hidden]),#storm-details:not([hidden]) {
+    animation:appear .17s var(--settle)
+  }
+  .heading-disclosure svg,.option-title svg,#search-source svg,#layer-toggle svg:last-child,#expand-storm svg {
+    transition:transform .21s var(--settle)
+  }
+  #layer-toggle[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
+  @media not (pointer:coarse) {
+    #studio[open],#environment-editor:not([hidden]),#environment-panel:not([hidden]),#search[open] {
+      animation:panel-open .25s var(--open)
+    }
+    #studio.plates {--near:.976}
+    #studio[open]::backdrop,#search[open]::backdrop,#ranking-panel[open] {animation:appear .19s var(--settle)}
+  }
+}
+@media (pointer:coarse) and (prefers-reduced-motion:no-preference) {
+  .segmented:not(.relayout) > .segment-fill {transition:transform .19s var(--snap),width .19s var(--snap)}
+  .segmented:active:not(.relayout) > .segment-fill {transition-duration:.1s}
   #studio,#environment-editor,#environment-panel,#search,#ranking-panel {
-    --rest:0 18px;
-    transition:opacity .14s ease-in, translate .17s ease-in;
-    transition-property:opacity,translate,display,overlay;
-    transition-duration:.14s,.17s,.17s,.17s;
-    transition-behavior:allow-discrete;
+    --rest:0 22px;
+    transition:opacity .14s var(--leave),translate .19s var(--leave),
+      display .19s allow-discrete,overlay .19s allow-discrete;
   }
   #ranking-panel {--rest:0 0}
-  #environment-panel,#search {--rest:0 -14px}
+  #environment-panel,#search {--rest:0 -18px}
   @media (max-width:760px) {
     #studio,#environment-editor {--rest:0 100%}
   }
@@ -119,13 +158,13 @@
   }
   #studio[open],#environment-editor:not([hidden]),#environment-panel:not([hidden]),
   #search[open],#ranking-panel[open] {
-    opacity:1;translate:0 0;transition-duration:.16s,.295s,0s,0s;
-    transition-timing-function:var(--settle);
+    opacity:1;translate:0 0;transition-duration:.17s,.28s,0s,0s;
+    transition-timing-function:var(--open);
     @starting-style {opacity:0;translate:var(--rest)}
   }
   #studio.pulling,#environment-editor.pulling {transition:none}
   #studio::backdrop,#search::backdrop,#ranking-panel::backdrop {
-    transition:opacity .16s,display .17s allow-discrete,overlay .17s allow-discrete;
+    transition:opacity .17s var(--settle),display .19s allow-discrete,overlay .19s allow-discrete;
   }
   :is(#studio,#search,#ranking-panel):not([open])::backdrop {opacity:0;pointer-events:none}
   @starting-style {

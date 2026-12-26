@@ -3,15 +3,40 @@
 export const android=globalThis.CirclingAndroid;
 
 export function connectDevice(getGame,openHome,cancel){
-  if(!android)return;
   const root=document.documentElement;
+  function keyboard(px){
+    const height=Math.max(0,Math.round(px));
+    root.style.setProperty('--inset-ime',height+'px');
+    root.toggleAttribute('data-ime',height>0);
+  }
+  if(!android){
+    // Browser keyboards generally resize only the visual viewport.
+    const viewport=window.visualViewport;
+    if(viewport && matchMedia('(pointer:coarse)').matches){
+      const measure=()=>keyboard(viewport.scale===1 ? innerHeight-viewport.height-viewport.offsetTop : 0);
+      viewport.addEventListener('resize',measure);
+      measure();
+    }
+    return;
+  }
   root.dataset.platform='android';
-  window.circlingInsets=(left,top,right,bottom)=>{
+  document.querySelector('#home-options a').target='_self';
+  document.addEventListener('click',event=>{
+    if(event.isTrusted && event.target.closest('button:enabled,select:enabled'))
+      android.feedback?.(false);
+  },true);
+  window.circlingInsets=(left,top,right,bottom,ime=0)=>{
     for(const [side,pixels] of Object.entries({left,top,right,bottom}))
       root.style.setProperty('--inset-'+side,pixels/devicePixelRatio+'px');
+    keyboard(ime/devicePixelRatio);
   };
   window.circlingBack=()=>{
     cancel();
+    if(root.hasAttribute('data-ime')&&document.activeElement?.matches('input,textarea')){
+      document.activeElement.blur();return true;
+    }
+    const options=document.querySelector('#home-options:popover-open');
+    if(options){options.hidePopover();return true}
     const game=getGame();
     if(game?.studio?.closeShare())return true;
     const dialog=document.querySelector('#plate-viewer[open]') ||
@@ -26,7 +51,7 @@ export function connectDevice(getGame,openHome,cancel){
     else if(game.editor.isOpen)game.editor.show(false);
     else if(!game.panel.hidden)game.showPanel(false);
     else if(game.sim.selectedId!==null)game.release();
-    else openHome();
+    else if(!game.atlas.collapse())openHome();
     return true;
   };
 }

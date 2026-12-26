@@ -1,5 +1,6 @@
 import {say} from './i18n.js';
 import {indexStorms} from './storm-history.js';
+import {headingActions} from './interaction.js';
 import {putSave,readSave,listSaves,deleteSave} from './save-store.js';
 
 const element=(tag,text,cls)=>{
@@ -67,10 +68,14 @@ export function showSaves({game,started,view,sheet,body,msg,loaded}){
     name.maxLength=48;name.id='save-name';name.autocomplete='off';
     name.placeholder=stamp(game.sim.hours);
     name.setAttribute('aria-label',say('存档名称','Save name'));
-    const save=element('button',say('保存当前模拟','Save this run'),'primary');
+    const save=element('button',say('存为新存档','Save as a new run'),'primary');
     save.id='save-run';
+    const label=element('label',say('存档名称','Save name'));
+    label.htmlFor=name.id;
+    const reveal=headingActions(sheet.querySelector('#studio-title'),save);
     form.onsubmit=e=>{
       e.preventDefault();
+      if(save.hidden){reveal(true);save.focus();return}
       lock(say('正在保存云场…','Saving atmosphere…'),async()=>{
         const saved=await game.checkpoint();
         saved.view=view.read();
@@ -80,11 +85,11 @@ export function showSaves({game,started,view,sheet,body,msg,loaded}){
         // The native host limits slot headers to 4 KiB. Larger catalogs
         // use the same sequential read path as older checkpoints.
         if(new Blob([JSON.stringify(index)]).size<3400)meta.storms=index;
-        await putSave(meta,saved);name.value='';
+        await putSave(meta,saved);name.value='';reveal(false);
         await refresh();msg(say('已保存','Saved'));
       });
     };
-    form.append(name,save);
+    form.append(label,name,save);
     body.append(form);
   }
   body.append(list,element('small',say('存档仅保存在本机。读取后模拟会暂停。','Saved locally on this device. Loaded runs start paused.')));

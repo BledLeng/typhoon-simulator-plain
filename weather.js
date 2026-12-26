@@ -8,6 +8,7 @@ import { formatCoordinate,project } from './map-math.js';
 import { eyeStructureDetails } from './eye-morphology.js?v=eye-42';
 import { EnvironmentEditor } from './environment-editor.js?v=eye-42';
 import { PopupMenu } from './popup-menu.js';
+import {optionSheet,headingActions} from './interaction.js';
 import { MAP_LAYERS, INITIAL_RADIUS, radiusFromPosition, positionFromRadius, spawnOptions } from './weather-options.js?v=eyewall-45';
 import { pressureRange } from './pressure-field.js';
 import { circulationRadius } from './wind-rings.js?v=eye-42';
@@ -65,8 +66,13 @@ export class WeatherSandbox {
       this.invalidate();
     });
     this.layerMenuElement = document.querySelector('#layer-menu');
-    this.layerMenuElement.querySelector('.menu-content').innerHTML = this.layers.map(([key,title]) =>
-      `<button role="menuitemradio" aria-checked="${key === 'cloud'}" data-layer="${key}"><svg class="layer-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><span>${title}</span></button>`).join('');
+    const layerGroups={cloud:['云图','Imagery'],'ir-bw':['红外色阶','Infrared scales'],
+      sst:['海洋','Ocean'],shear:['大气与地表','Air & surface']};
+    this.layerMenuElement.querySelector('.menu-content').innerHTML = this.layers.map(([key,title]) =>{
+      const row=layerGroups[key];
+      const group=row?`<div class="section-caption" role="presentation" data-cn="${row[0]}">${row[1]}</div>`:'';
+      return group+`<button role="menuitemradio" aria-checked="${key === 'cloud'}" data-layer="${key}"><svg class="layer-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><span>${title}</span></button>`;
+    }).join('');
     this.fields = document.querySelector('#environment-values');
     const fieldNames = ['海表温度', '相对湿度', '垂直风切变', '环境气压', '低层气流', 'ENSO', '副高中心', '副高强度', '海洋热含量', '26°C 水层深度', '季风槽 / 冷空气', '气温 / 凝结水'];
     fieldNames.push('积雪水当量','冷空气降温');
@@ -86,7 +92,14 @@ export class WeatherSandbox {
       return [th,...Array.from({length:4},()=>row.insertCell())];
     });
     this.panel.addEventListener('toggle',()=>{if(!this.panel.hidden)this.updateUI()},true);
-    this.menu = new PopupMenu(this.menuElement, '[data-spawn]', item => this.spawn(item.dataset.spawn));
+    const submit=document.getElementById('spawn-go');
+    this.spawnSheet=optionSheet(this.menuElement,'[data-spawn]',item=>{
+      submit.textContent=item.textContent;
+      this.spawnKind=item.dataset.spawn;
+      const manual=['low','disturbance','subtropical'].includes(this.spawnKind);
+      this.menuElement.querySelector('.spawn-size').inert=!manual;
+    });
+    this.menu = new PopupMenu(this.menuElement, '#spawn-go', () => this.spawn(this.spawnKind), null, 'button');
     this.layerMenu = new PopupMenu(this.layerMenuElement, '[data-layer]', item => this.selectLayer(item.dataset.layer), () => this.setLayerExpanded(false));
     const radius = document.querySelector('#spawn-radius');
     radius.value = positionFromRadius(this.spawnRadius);
@@ -97,6 +110,9 @@ export class WeatherSandbox {
     };
     radius.addEventListener('input', updateRadius); updateRadius();
     this.ranking = document.querySelector('#ranking-panel');
+    const note=this.ranking.querySelector('.ranking-note');
+    note.id='ranking-note';
+    this.showCriteria=headingActions(document.getElementById('ranking-title'),note);
     this.ranking.addEventListener('close', () => {
       document.querySelector('#ranking-toggle').setAttribute('aria-expanded','false');
     });
@@ -108,7 +124,7 @@ export class WeatherSandbox {
       this.lastMetrics = -Infinity;
       const button = document.querySelector('#pause');
       button.setAttribute('aria-label', t(this.paused ? '继续模拟' : '暂停模拟'));
-      button.innerHTML = this.paused ? '<svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>';
+      button.setAttribute('aria-pressed',String(this.paused));
       this.updateUI();
       invalidate();
     });
@@ -120,11 +136,26 @@ export class WeatherSandbox {
       this.layerMenu.bindTrigger(button,()=>this.showLayers(button));
     }
     const expand=document.querySelector('#expand-storm');
+    const metrics=[...document.querySelectorAll('#system-metrics button')];
+    const details=document.getElementById('storm-details');
+    const groups=[...details.querySelectorAll('details')];
+    const reflect=()=>metrics.forEach((el,i)=>el.setAttribute('aria-expanded',
+      String(!details.hidden&&(!groups[i]||groups[i].open))));
+    for(const group of groups)group.addEventListener('toggle',reflect);
     this.expandStorm=open=>{
       expand.setAttribute('aria-expanded',String(open));
-      document.querySelector('#storm-details').hidden=!open;
+      details.hidden=!open;
+      reflect();
       if(!open)this.clouds.probe=null;
     };
+    metrics.forEach((button,i)=>button.onclick=()=>{
+      if(!groups[i]){expand.click();return}
+      const open=details.hidden||!groups[i].open;
+      groups.forEach((group,j)=>group.open=open&&i===j);
+      this.expandStorm(open);
+      this.updateUI();this.invalidate();
+      if(open)groups[i].scrollIntoView({block:'nearest'});
+    });
     expand.onclick=()=>{
       this.expandStorm(expand.getAttribute('aria-expanded')!=='true');
       this.updateUI();this.invalidate();
@@ -172,6 +203,7 @@ export class WeatherSandbox {
       else if (this.editor.isOpen) this.editor.show(false);
       else if (this.menu?.isOpen) this.menu.close();
       else if (!this.panel.hidden) this.showPanel(false);
+      else this.atlas?.collapse();
     }
   }
   inspectSystem(id) {
@@ -201,7 +233,7 @@ export class WeatherSandbox {
     if (this.layerMenu.isOpen) { this.layerMenu.close(); return; }
     this.menu?.close(); this.editor.show(false);
     const r = trigger.getBoundingClientRect();
-    this.layerMenu.open(trigger.id === 'layer-toggle' ? r.right - 246 : r.left, r.bottom, trigger, r.top);
+    this.layerMenu.open(r.left, r.bottom, trigger, r.top);
     this.setLayerExpanded(true);
   }
   selectLayer(layer) {
@@ -289,7 +321,7 @@ export class WeatherSandbox {
   }
   showRanking() {
     this.menu.close(); this.layerMenu.close(); this.showPanel(false); this.editor.show(false);
-    this.renderRankings(); this.ranking.showModal();
+    this.showCriteria(false);this.renderRankings(); this.ranking.showModal();
     document.querySelector('#ranking-toggle').setAttribute('aria-expanded', 'true');
     document.querySelector('#ranking-close').focus({ preventScroll:true });
   }
@@ -437,6 +469,8 @@ export class WeatherSandbox {
     if (Math.abs(this.menuLocation.latitude) > 85) {
       this.notify(t('墨卡托模拟范围为南北纬 85° 之间')); return;
     }
+    this.spawnSheet.reset();
+    document.getElementById('spawn-point').textContent=formatCoordinate(this.menuLocation.longitude,this.menuLocation.latitude);
     this.menu.open(position.x, position.y, this.canvas);
   }
   spawn(kind) {
@@ -482,9 +516,10 @@ export class WeatherSandbox {
     put(document.querySelector('#sim-day'),say('第 ' + (days + 1) + ' 天', 'Day ' + (days + 1)));
     put(document.querySelector('#sim-time'),String(Math.floor(minutes / 60) % 24).padStart(2,'0') + ':' + String(minutes % 60).padStart(2,'0'));
     const storms = this.sim.systems.filter(visibleSystem);
-    const tropical = storms.filter(s => !isHighLatitudeSystem(s)).length;
-    document.querySelector('#system-count').textContent = this.clouds.error ? t('云场计算异常 · 请刷新')
-      : say('模拟 · '+tropical+' 个热带系统','Simulation · '+tropical+' tropical systems');
+    if (this.clouds.error && this.reportedError !== this.clouds.error) {
+      this.reportedError = this.clouds.error;
+      this.notify(t('云场计算异常 · 请刷新'));
+    }
     if (this.inspectedId !== null && !storms.some(s => s.id === this.inspectedId)) {
       this.inspectedId = null;
       this.panel.hidden = true;

@@ -1,3 +1,70 @@
+import {android} from './device.js';
+
+// Like CSS cubic-bezier: elapsed time is x, not the curve parameter.
+// Used by projection and camera flights only, never drag or inertial scroll.
+export function bezier(x1,y1,x2,y2){
+  const at=(s,a,b)=>s*(3*(1-s)*((1-s)*a+s*b)+s*s);
+  return time=>{
+    if(time<=0||time>=1)return time<=0?0:1;
+    let lo=0,hi=1;
+    for(let i=0;i<17;i++){
+      const s=(lo+hi)/2;
+      if(at(s,x1,x2)<time)lo=s;else hi=s;
+    }
+    return at((lo+hi)/2,y1,y2);
+  };
+}
+
+// Attach the secondary commands to the heading, rather than duplicating
+// a main action in the document. The native button remains tabbable.
+export function headingActions(heading,panel){
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='heading-disclosure';
+  button.setAttribute('aria-controls',panel.id);
+  button.append(...heading.childNodes);
+  button.insertAdjacentHTML('beforeend','<svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>');
+  heading.append(button);
+  const reveal=open=>{
+    panel.hidden=!open;
+    button.setAttribute('aria-expanded',String(open));
+  };
+  button.onclick=()=>reveal(panel.hidden);
+  reveal(false);
+  return reveal;
+}
+
+// In the option sheets, picking a row only changes the draft. The title
+// swaps the readout for its command in the same space, keeping the panel
+// anchored even when it opens next to a viewport edge.
+export function optionSheet(root,selector,change){
+  const title=root.querySelector('.option-title');
+  const summary=root.querySelector('.option-summary');
+  const items=[...root.querySelectorAll(selector)];
+  const commands=[...root.querySelectorAll('.option-command')];
+  let choice;
+  function expand(open){
+    title.setAttribute('aria-expanded',String(open));
+    summary.hidden=open;
+    commands.forEach((button,i)=>button.hidden=!open||(commands.length>1&&i!==items.indexOf(choice)));
+  }
+  function select(item){
+    choice=item;
+    for(const row of items)row.setAttribute('aria-pressed',String(row===item));
+    expand(false);
+    change(item);
+  }
+  title.onclick=()=>expand(title.getAttribute('aria-expanded')!=='true');
+  for(const item of items)item.onclick=()=>select(item);
+  select(items.find(el=>!el.disabled)??items[0]);
+  return {
+    reset(){
+      if(choice.disabled)select(items.find(el=>!el.disabled)??items[0]);
+      else select(choice);
+    }
+  };
+}
+
 // Controls keep their native buttons and keyboard focus. Only the background
 // lozenge travels: hit bounds and text never move with the animation.
 export function segments(bar,selector,signal){
@@ -36,7 +103,7 @@ export function segments(bar,selector,signal){
   bar.addEventListener('pointerdown',e=>{
     const b=e.target.closest('button');
     if(!e.isPrimary||e.button!==0||!b||b.disabled||b.id==='layer-toggle')return;
-    drag={id:e.pointerId,start:e.clientX,y:e.clientY};
+    drag={id:e.pointerId,start:e.clientX,y:e.clientY,choice:b};
   },{signal});
   bar.addEventListener('pointermove',e=>{
     if(e.pointerId!==drag?.id)return;
@@ -47,8 +114,11 @@ export function segments(bar,selector,signal){
       bar.setPointerCapture(e.pointerId);
     }
     const item=document.elementFromPoint(e.clientX,e.clientY)?.closest('button');
-    drag.choice=items.includes(item)&&!item.disabled&&item.id!=='layer-toggle'?item:null;
-    position(drag.choice??selected());
+    const choice=items.includes(item)&&!item.disabled&&item.id!=='layer-toggle'?item:null;
+    if(drag.choice===choice)return;
+    if(choice&&e.isTrusted&&e.pointerType==='touch')android?.feedback?.(false);
+    drag.choice=choice;
+    position(choice??selected());
   },{signal});
   const end=e=>{
     if(e.pointerId!==drag?.id)return;

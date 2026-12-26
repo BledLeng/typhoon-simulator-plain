@@ -7,8 +7,9 @@ import {observationTimeline} from './observation-time.js';
 import {showSaves} from './saves.js';
 import {readSave} from './save-store.js';
 import {pathOf,trackMap} from './storm-history.js';
-import {segments,dragSheet,sliders} from './interaction.js';
+import {segments,dragSheet,sliders,optionSheet,headingActions} from './interaction.js';
 import {bindViewer} from './plate-viewer.js';
+import {mountOrbit} from './orbit.js';
 
 const $=id=>document.getElementById(id);
 const home=$('home'),sheet=$('studio'),body=sheet.querySelector('.studio-body');
@@ -24,14 +25,16 @@ function save(blob,name){
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
 function showSheet(name,cls=''){
-  closeShare();shareActions(actions);
+  resetShare();
   body.replaceChildren();studioNote.textContent='';
   $('studio-title').textContent=name;
   sheet.className=cls;sheet.showModal();sheet.scrollTop=0;
 }
 let game,lib,active,started=false,inspected,paths;
+const orbit=mountOrbit(home,$('play-game'),()=>{started=true;home.close()});
 const direct=new URLSearchParams(location.search).get('case')==='pacific';
 export const blocked=()=>home.open||sheet.open;
+export const refreshGlobe=()=>{if(home.open)orbit.snapshot()};
 function sync(){
   if(!game)return;
   game.previousTime=null;
@@ -40,18 +43,17 @@ function sync(){
 }
 function localize(){
   for(const node of home.querySelectorAll('[data-en]'))node.textContent=say(node.dataset.zh,node.dataset.en);
-  $('play-game').querySelector('span').textContent=started?say('继续模拟','Resume'):say('开始模拟','Start');
-  $('home-language').textContent=say('English','中文');
+  $('play-game').ariaLabel=started?say('返回当前地图','Return to map'):say('进入地图','Enter the map');
   $('studio-close').ariaLabel=say('关闭','Close');
-  $('open-home').ariaLabel=say('主菜单','Main menu');
+  $('open-home').ariaLabel=say('返回首页','Back to home');
   inspected=undefined;
 }
 export function openHome(){
   localize();home.querySelector('output').textContent='';
-  home.showModal();sync();
+  home.showModal();orbit.show(started);sync();
 }
 export function attachStudio(weather,land,coast,view){
-  game=weather;paths=[land,coast];sync();
+  game=weather;paths=[land,coast];orbit.connect(view.camera,()=>game.clouds);sync();
   $('manage-saves').disabled=false;
   $('manage-saves').onclick=async()=>{
     await ready;
@@ -63,11 +65,47 @@ export function attachStudio(weather,land,coast,view){
   };
 }
 const actions=$('studio-actions');
-function shareActions(menu,buttons=[]){
-  const trigger=document.querySelector('[popovertarget="'+menu.id+'"]');
-  if(menu.matches(':popover-open'))menu.hidePopover();
-  menu.replaceChildren(...buttons);
-  trigger.hidden=buttons.length===0;
+const share=$('studio-share');
+let exportSheet;
+function resetShare(){
+  closeShare();
+  actions.replaceChildren();
+  share.hidden=true;exportSheet=null;
+}
+function offerExport(plates,rate,stop,oneFrame){
+  const title=btn(say('保存选项','Save options'),null,'option-title');
+  title.id='save-title';
+  title.setAttribute('aria-controls','save-image save-loop');
+  title.insertAdjacentHTML('beforeend','<svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>');
+  const slot=document.createElement('div');
+  slot.className='option-slot';
+  const info=document.createElement('div');
+  info.className='option-summary';
+  const still=btn(say('保存图片','Save image'),null,'option-command');
+  const loop=btn(say('保存动图','Save animation'),null,'option-command');
+  still.id='save-image';loop.id='save-loop';
+  slot.append(info,still,loop);
+  const png=btn(say('静态图片 · PNG','Still image · PNG'),null,'format');
+  const apng=btn(say('动画 · APNG','Animation · APNG'),null,'format');
+  apng.disabled=oneFrame;
+  const heading=document.createElement('div');
+  heading.className='section-caption';heading.textContent=say('保存格式','Save as');
+  actions.append(title,slot,heading,png,apng);
+  const options=optionSheet(actions,'.format',selected=>{
+    const label=document.createElement('span'),value=document.createElement('span');
+    const image=selected===png;
+    label.textContent=image?say('保存尺寸','Image size'):say('保存帧率','Frame rate');
+    value.textContent=image?plates.canvas.width+' × '+plates.canvas.height:rate.value+' fps';
+    info.replaceChildren(label,value);
+  });
+  exportSheet=()=>{
+    stop();
+    png.disabled=still.disabled;
+    options.reset();
+    actions.scrollTop=0;
+  };
+  share.hidden=false;
+  return {saveImage:still,animation:loop};
 }
 function pluginActions(run){
   return Array.from(lib?.items.values()||[],mod=>btn(mod.id==='circling.satellite'
@@ -75,10 +113,10 @@ function pluginActions(run){
 }
 {
   const menu=actions;
-  const trigger=document.querySelector('[popovertarget="'+menu.id+'"]');
   menu.addEventListener('beforetoggle',e=>{
     if(e.newState!=='open')return;
-    const r=trigger.getBoundingClientRect();
+    exportSheet?.();
+    const r=share.getBoundingClientRect();
     const css=getComputedStyle(document.documentElement);
     const gap=side=>Math.max(10,parseFloat(css.getPropertyValue('--inset-'+side))||0);
     const top=r.bottom+6;
@@ -87,7 +125,7 @@ function pluginActions(run){
     menu.style.maxHeight=(innerHeight-top-gap('bottom'))+'px';
   });
   menu.addEventListener('click',e=>{
-    if(e.target.closest('button:not(:disabled)'))menu.hidePopover();
+    if(e.target.closest('.option-command:not(:disabled)'))menu.hidePopover();
   },true);
 }
 export function closeShare(){
@@ -111,9 +149,17 @@ export function stormActions(s){
       sync();
     }));
   }else entry.replaceChildren(...list);
+  const launcher=entry.firstElementChild;
+  if(launcher){
+    launcher.ariaLabel=launcher.title=launcher.textContent;
+    launcher.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="m12 3 4 10m3.8-5.5-6.5 8m6.5 1-10.3-.8M12 21 8 11m-3.8 5.5 6.5-8m-6.5-1 10.3.8"/></svg>';
+  }
   entry.hidden=!entry.childElementCount;
 }
-$('home-language').onclick=()=>{$('language-toggle').click();localize()};
+$('language-toggle').addEventListener('click',()=>{
+  if($('home-options').matches(':popover-open'))$('home-options').hidePopover();
+  queueMicrotask(localize);
+});
 $('buy-coffee').onclick=()=>{
   showSheet(say('请我喝杯咖啡','Buy me a coffee'),'coffee');
   const cup=$('buy-coffee').querySelector('svg').cloneNode(true);
@@ -127,8 +173,10 @@ $('buy-coffee').onclick=()=>{
   showSupport(body);
 };
 $('open-home').onclick=openHome;
-$('play-game').onclick=()=>{started=true;home.close()};
-home.oncancel=e=>{if(!started)e.preventDefault()};
+home.oncancel=e=>{
+  e.preventDefault();
+  if(started&&!orbit.busy)$('play-game').click();
+};
 home.onclose=()=>{if(!home.open){sync();$('map').focus({preventScroll:true})}};
 $('studio-close').onclick=()=>sheet.close();
 sheet.oncancel=e=>{if(sheet.hasAttribute('aria-busy'))e.preventDefault()};
@@ -136,7 +184,7 @@ sheet.onclose=()=>{
   // WebKit may deliver a previous close event after the next sheet opened.
   // Do not discard freshly populated save slots or abort the next session.
   if(sheet.open)return;
-  shareActions(actions);
+  resetShare();
   active?.abort();active=null;sync();
   // The custom sheet can still be leaving the top layer. Keep its content
   // until the last painted frame. A reopen replaces it synchronously.
@@ -156,6 +204,10 @@ function changed(ok,text){
 }
 function manager(){
   body.replaceChildren();
+  const menu=document.createElement('div');menu.id='plugin-actions';menu.className='mod-tools';
+  $('studio-title').textContent=say('管理插件','Plugins');
+  headingActions($('studio-title'),menu);
+  body.append(menu);
   for(const mod of lib.items.values()){
     const row=document.createElement('div');row.className='mod-row';
     const desc=document.createElement('div'),title=document.createElement('strong'),source=document.createElement('small');
@@ -172,18 +224,17 @@ function manager(){
     row.append(desc,btn(say('导出','Export'),()=>save(new Blob([JSON.stringify(mod,null,2)],{type:'application/octet-stream'}),mod.id+'.tmod')),del);
     body.append(row);
   }
-  const actions=document.createElement('div');actions.className='mod-tools';
-  actions.append(btn(say('添加插件','Add plugin'),()=>file.click(),'primary'));
-  if(!lib.items.has(lib.official.id))actions.append(btn(say('恢复官方插件','Restore official plugin'),()=>{
+  menu.append(btn(say('添加插件','Add plugin'),()=>file.click(),'primary'));
+  if(!lib.items.has(lib.official.id))menu.append(btn(say('恢复官方插件','Restore official plugin'),()=>{
     try{changed(lib.add(lib.official),say('已恢复。','Restored.'))}catch{msg(say('插件已满。','Plugin limit reached.'))}
   }));
   const info=document.createElement('small');
   info.textContent=say('支持 .tmod 卫星图插件，仅在此设备保存。','Supports .tmod satellite plugins. Saved on this device.');
-  body.append(actions,info);
+  body.append(info);
 }
 $('manage-mods').onclick=async()=>{
   await ready;if(!lib||!home.open)return;
-  showSheet(say('管理插件','Manage plugins'));manager();
+  showSheet(say('管理插件','Plugins'),'plugins');manager();
 };
 $('add-mod').onclick=()=>file.click();
 file.onchange=async()=>{
@@ -279,19 +330,24 @@ async function openPlate(mod,id,history=null){
       '</label><output id="obs-hour"></output></div>'+
       '<div class="transport"><button id="obs-play"></button><input id="obs-time" type="range" min="0" step="1">'+
       '<select id="obs-rate" aria-label="'+say('帧率','Frame rate')+'"></select></div></div>'+
-      '<div class="field"><div class="row"><strong>'+say('参考风压','Advisory values')+'</strong><button id="auto-values">'+say('自动填写','Auto-fill')+'</button></div>'+
-      '<div class="inputs"><label>'+say('风速','Wind')+' · kt<input id="obs-wind" required type="number" min="0" step="0.1"></label>'+
-      '<label>'+say('气压','Pressure')+' · mb<input id="obs-pressure" required type="number" min="0.1" step="0.1"></label></div></div>'+
+      '<div class="field advisory"><div class="row"><strong>'+say('参考风压','Advisory values')+'</strong><button id="auto-values">'+say('自动填写','Auto-fill')+'</button></div>'+
+      '<button id="edit-advisory" aria-expanded="false" aria-controls="manual-values"></button>'+
+      '<div id="manual-values" hidden><div class="inputs"><label>'+say('风速','Wind')+' · kt<input id="obs-wind" required type="number" min="0" step="0.1"></label>'+
+      '<label>'+say('气压','Pressure')+' · mb<input id="obs-pressure" required type="number" min="0.1" step="0.1"></label></div></div></div>'+
       '<small id="obs-note"></small></aside></div>';
-    const still=btn(say('保存图片','Save image')+' · PNG');
-    const loop=btn(say('保存动图','Save animation')+' · APNG');
-    still.id='save-image';loop.id='save-loop';
-    shareActions(actions,[still,loop]);
     let caption;
     bindViewer(body.querySelector('.plate-preview'),plates.canvas,stop,signal,()=>caption);
     const time=$('obs-time'),wind=$('obs-wind'),pressure=$('obs-pressure'),rate=$('obs-rate');
-    const play=$('obs-play'),animation=$('save-loop'),saveImage=$('save-image'),auto=$('auto-values');
+    const play=$('obs-play'),auto=$('auto-values');
     const last=frames.length-1;
+    const {saveImage,animation}=offerExport(plates,rate,stop,!last);
+    const edit=$('edit-advisory'),values=$('manual-values');
+    edit.onclick=()=>{
+      stop();
+      values.hidden=!values.hidden;
+      edit.setAttribute('aria-expanded',String(!values.hidden));
+      if(!values.hidden)values.scrollIntoView({block:'nearest'});
+    };
     let layer=mod.products.includes(game.clouds.layer)?game.clouds.layer:mod.products[0],timer=0,manual=null;
     time.max=last;time.value=history?.index??last;
     const syncTime=sliders(body,signal);
@@ -315,6 +371,8 @@ async function openPlate(mod,id,history=null){
       if(fill){wind.value=v.wind;pressure.value=v.pressure;manual=null}
       auto.setAttribute('aria-pressed',!manual);
       const valid=wind.validity.valid&&pressure.validity.valid;
+      edit.textContent=valid?wind.value+' kt   /   '+pressure.value+' mb':
+        say('检查风速和气压','Check wind and pressure');
       saveImage.disabled=!valid;
       if(valid){
         plates.draw(i,layer,manual);

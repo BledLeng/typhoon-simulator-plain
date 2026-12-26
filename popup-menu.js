@@ -1,6 +1,6 @@
 // Anchored to a button or a map point. CSS handles overflow on short screens.
 export class PopupMenu {
-  constructor(element, selector, choose, onClose) {
+  constructor(element, selector, choose, onClose, navigation = selector) {
     this.element = element;
     this.selector = selector;
     this.onClose = onClose;
@@ -12,7 +12,9 @@ export class PopupMenu {
     });
     element.addEventListener('keydown', event => {
       if (event.target.matches('input') || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
-      const items = [...element.querySelectorAll(selector)], i = items.indexOf(document.activeElement);
+      const items = [...element.querySelectorAll(navigation)].filter(el=>!el.hidden&&!el.disabled);
+      if(!items.length)return;
+      const i = items.indexOf(document.activeElement);
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length-1
         : (i + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
       event.preventDefault(); items[next].focus();
@@ -70,18 +72,25 @@ export class PopupMenu {
     const el = this.element, gap = 8;
     this.trigger = trigger;
     el.hidden = false;
-    const width=el.offsetWidth,height=el.offsetHeight;
     const style=getComputedStyle(document.documentElement);
     const inset=side=>Math.max(gap,parseFloat(style.getPropertyValue('--inset-'+side))||0);
     const bottom=innerHeight-inset('bottom');
-    el.style.left = Math.max(inset('left'),Math.min(x,innerWidth-width-inset('right'))) + 'px';
-    const desired=y+height+gap>bottom ? above-height-gap : y+gap;
-    el.style.top = Math.max(inset('top'),Math.min(desired,bottom-height)) + 'px';
     const rect=trigger?.getBoundingClientRect();
-    const target=trigger?.id==='map'||!rect?x:rect.left+rect.width/2;
-    el.style.transformOrigin=Math.max(12,Math.min(width-12,target-el.offsetLeft))+'px '+
-      (el.offsetTop<y?'bottom':'top');
-    const focus = el.querySelector('[aria-checked="true"],input') || el.querySelector('button');
+    const anchored=rect&&trigger.id!=='map';
+    const below=bottom-y-gap,upper=above-inset('top')-gap;
+    // A long list scrolls on the available side of its trigger. Never
+    // cover the button, or derive the origin from the animated rectangle.
+    if(anchored)el.style.maxHeight=Math.min(560,Math.max(upper,below))+'px';
+    const width=el.offsetWidth,height=el.offsetHeight;
+    const left=trigger?.id==='layer-toggle'?rect.right-width:x;
+    const desired=height>below&&upper>below?above-height-gap:y+gap;
+    el.style.left=Math.max(inset('left'),Math.min(left,innerWidth-width-inset('right')))+'px';
+    el.style.top=Math.max(inset('top'),Math.min(desired,bottom-height))+'px';
+    const tx=anchored?rect.left+rect.width/2:x;
+    const ty=anchored?rect.top+rect.height/2:y;
+    el.style.transformOrigin=Math.max(12,Math.min(width-12,tx-el.offsetLeft))+'px '+
+      Math.max(0,Math.min(height,ty-el.offsetTop))+'px';
+    const focus = el.querySelector('.option-title,[aria-checked="true"],input') || el.querySelector('button');
     focus?.focus({preventScroll:true});
     if(focus)el.scrollTop=focus.offsetTop-(el.clientHeight-focus.offsetHeight)/2;
   }

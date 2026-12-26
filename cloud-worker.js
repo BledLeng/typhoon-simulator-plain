@@ -29,6 +29,17 @@ async function receive({ data }) {
   }
   try {
     if (!field) throw new Error('Atmosphere was not initialized');
+    if(data.type==='globe'){
+      // Read the already solved columns, even if the map shows IR or rain.
+      // No field step, observer update or change to the published product.
+      try{
+        const result=observer.image ? observer.image('cloud') :
+          new ImageData(new Uint8ClampedArray(observer.pixels('cloud')),observer.width,observer.height);
+        data.port.postMessage({result},observer.image?[result]:[]);
+      }catch(error){data.port.postMessage({error:String(error)})}
+      finally{data.port.close()}
+      return;
+    }
     if(data.type==='checkpoint'){
       try{data.port.postMessage({result:packFields(field,details,archive,lastCandidates)})}
       catch(error){data.port.postMessage({error:String(error)})}
