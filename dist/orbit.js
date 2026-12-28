@@ -18,6 +18,20 @@ uniform vec3 disc;
 uniform float roll,unroll;
 out vec4 color;
 const float tau=6.28318530718;
+// Longitude wraps but the sampler's implicit screen derivatives don't.
+// Passing the shortest gradients avoids a dark mip seam at the meridian.
+vec4 worldSample(sampler2D src,vec2 uv) {
+  vec2 dx=dFdx(uv),dy=dFdy(uv);
+  dx.x-=round(dx.x);dy.x-=round(dy.x);
+  return textureGrad(src,uv,dx,dy);
+}
+// Mercator ends at ±85°. Extend the *current* edge-ring colour to the
+// pole instead of extrapolating individual meridians into bright spokes.
+vec4 polarMean(sampler2D src,float north) {
+  vec4 sum=vec4(0.);
+  for(int i=0;i<12;i++)sum+=textureLod(src,vec2((float(i)+.5)/12.,north>0.?.01:.99),3.);
+  return sum/12.;
+}
 void main(){
   vec2 p=(vec2(gl_FragCoord.x,pixels.y-gl_FragCoord.y)-disc.xy)/disc.z;
   float c=cos(roll),s=sin(roll);
@@ -26,30 +40,38 @@ void main(){
   vec2 tangent=v*k;
   float d=length(tangent);
   vec3 n=vec3(tangent.x,-tangent.y,sqrt(max(0.,1.-d*d)));
-  vec3 sun=normalize(vec3(-.72,.59,.44));
+  vec3 sun=normalize(vec3(-.34,.90,.29));
   float arc=clamp(dot(normalize(vec3(p,.0001)),vec3(sun.x,-sun.y,0.)),0.,1.);
   vec3 rim=vec3(.13,.54,1.);
-  float a=max(d-1.,(1.-d)*2.8);
-  float halo=(.14*exp(-a*10.)+.48*exp(-a*76.)+.72*exp(-a*330.))*(.14+arc);
-  float flare=length(tangent-vec2(-.77,-.64));
-  vec3 glow=halo*rim+vec3(.65,.84,1.)*(.29*exp(-flare*6.)+1.38*exp(-flare*42.));
+  float a=max(d-1.,(1.-d)*2.25);
+  float halo=(.14*exp(-a*10.)+.48*exp(-a*76.)+.72*exp(-a*330.))*(.025+.79*arc);
+  float flare=length(tangent-vec2(-.353,-.936));
+  vec3 glow=halo*rim+vec3(.65,.84,1.)*(.21*exp(-flare*6.)+.58*exp(-flare*35.));
   float edge=smoothstep(-1.2,1.2,(1.-d)*disc.z);
   if(edge==0.){
     color=vec4(glow,min(1.,glow.b));
     return;
   }
   float sy=-tanh(origin.y),cy=1./cosh(origin.y);
-  vec2 world=vec2(origin.x+atan(n.x,n.z*cy-n.y*sy),
-                  -atanh(clamp(n.y*cy+n.z*sy,-.99626,.99626)))+v*unroll/cy;
+  float pole=n.y*cy+n.z*sy;
+  vec2 world=vec2(origin.x+atan(n.x,n.z*cy-n.y*sy+1e-7),
+                  -atanh(clamp(pole,-.99626,.99626)))+v*unroll/cy;
   vec2 uv=.5+world/tau;
-  vec3 tex=texture(atlas,uv).rgb;
+  vec3 tex=worldSample(atlas,uv).rgb;
   // Optical frames are premultiplied and span ±85°, slightly inside
   // the square terrain atlas. The same cloud shadows travel with the map.
   vec2 skyUV=vec2(uv.x,.5+(uv.y-.5)*1.003287);
-  vec4 cloud=texture(sky,skyUV)*skyOpacity;
+  vec4 cloud=worldSample(sky,skyUV);
+  float cap=smoothstep(.98481,.99619,abs(pole))*(1.-unroll);
+  if(cap>0.){
+    tex=mix(tex,polarMean(atlas,pole).rgb,cap);
+    cloud=mix(cloud,polarMean(sky,pole),cap);
+  }
+  cloud*=skyOpacity;
   float light=dot(n,sun);
   float ocean=smoothstep(.05,.18,tex.b-tex.g);
-  vec3 albedo=tex*mix(vec3(.87,.95,1.02),vec3(.62,.86,1.12),ocean);
+  vec3 albedo=tex*mix(vec3(.78,.85,.87),vec3(.50,.79,1.04),ocean);
+
   vec3 halfDir=normalize(sun+vec3(0.,0.,1.));
   float glint=pow(max(0.,dot(n,halfDir)),58.);
   albedo+=vec3(.48,.51,.54)*ocean*glint;
@@ -60,7 +82,7 @@ void main(){
   vec3 earth=mix(night,day,smoothstep(-.29,.32,light));
   earth+=mix(vec3(.24,.52,.96),vec3(.71,.86,1.),arc)
       *(.08+.8*arc)*pow(1.-n.z,3.1);
-  earth+=rim*(.10+.49*arc)*pow(1.-n.z,10.);
+  earth+=rim*(.006+.47*arc)*pow(1.-n.z,10.);
   earth=mix(earth+glow*.47,tex,unroll);
   if(reveal>0.){
     vec2 pos=.5+(world-view.xy)*view.zw;
@@ -161,7 +183,7 @@ export function projector(canvas,source,poster=false){
   return render;
 }
 
-export const viewpoint={x:135*Math.PI/180,y:-Math.asinh(Math.tan(21*Math.PI/180)),roll:-.16};
+export const viewpoint={x:144*Math.PI/180,y:Math.asinh(Math.tan(10*Math.PI/180)),roll:-.16};
 
 // A static overlay for browsers without WebGL2. Project only the visible
 // disc, once per snapshot; never ask the CPU to animate a full screen.
@@ -182,7 +204,7 @@ function posterClouds(image){
     const dx=(i+.5-size/2)/radius,dy=(j+.5-size/2)/radius;
     const x=c*dx+s*dy,y=s*dx-c*dy,zz=1-x*x-y*y;
     if(zz<=0)continue;
-    const z=Math.sqrt(zz),light=-.72*x+.59*y+.44*z;
+    const z=Math.sqrt(zz),light=(-.34*x+.90*y+.29*z)/Math.hypot(.34,.90,.29);
     if(light<-.22)continue;
     const u=.5+(viewpoint.x+Math.atan2(x,z*cy-y*sy))/tau;
     const v=.5-Math.atanh(y*cy+z*sy)*1.003287/tau;
@@ -198,7 +220,7 @@ function posterClouds(image){
 
 // GPU work is limited to a short arrival, the unroll and actual resizes.
 // The dialog keeps the simulation clock stopped until the hand-off.
-export function mountOrbit(home,button,enter){
+export function mountOrbit(home,button,enter,revealMap){
   const canvas=home.querySelector('#home-projection');
   const poster=home.querySelector('.home-poster');
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
@@ -238,6 +260,8 @@ export function mountOrbit(home,button,enter){
       }
       cloudStart=reduced.matches||position>0 ? 0 : performance.now();
       canvas.dataset.cloudHour=String(hour);
+      canvas.dataset.optics=image.dataset.optics;
+      canvas.dataset.cryosphere=String(!!clouds.snowCanvas);
       canvas.dataset.cloudSeed=String(clouds.simulation.seed);
       tick();
     }).catch(error=>console.warn('Globe snapshot unavailable:',error));
@@ -253,7 +277,7 @@ export function mountOrbit(home,button,enter){
     const t=position;
     const travel=linear(t/.96);
     const bend=dissolve((t-.08)/.84);
-    const lon=viewpoint.x+.052*idle;
+    const lon=viewpoint.x+.034*idle;
     const dest=target?.()??viewpoint;
     const heading=Math.atan2(Math.sin(dest.x-lon),Math.cos(dest.x-lon));
     if(flight&&!hasView){
@@ -261,6 +285,7 @@ export function mountOrbit(home,button,enter){
       hasView=true;
     }
     const latitude=mix(viewpoint.y,dest.y,travel);
+    // Match the tangent scale before flattening the last part of the disc.
     const radius=travel?r*(dest.scale*Math.cosh(dest.y)/r)**travel:r;
     const opacity=cloudStart?linear((now-cloudStart)/180):1;
     draw(mix(x,w/2,travel)*scale,mix(y,h/2,travel)*scale,radius*scale,
@@ -309,15 +334,13 @@ export function mountOrbit(home,button,enter){
   };
   function open(){
     if(!home.open||home.classList.contains('departing')||home.ownerDocument.querySelector('#studio[open]'))return;
-    if(document.hidden||reduced.matches){finish();return}
-    if(!target||!ready){
-      if(!queued){
-        queued=true;
-        home.classList.add('waiting');
-        setTimeout(()=>{if(queued&&home.open)finish()},1050);
-      }
+    if(!target||(!ready&&!reduced.matches)){
+      queued=true;
+      home.classList.add('waiting');
       return;
     }
+    revealMap();
+    if(document.hidden||reduced.matches){finish();return}
     queued=false;
     home.classList.remove('waiting','returning');
     home.classList.add('departing');
@@ -367,7 +390,8 @@ export function mountOrbit(home,button,enter){
   reduced.addEventListener('change',()=>{
     if(reduced.matches){
       resetReturn();cloudStart=0;
-      if(flight||queued)finish();
+      if(flight)finish();
+      else if(queued)open();
     }
     prepare();
   });
@@ -389,7 +413,10 @@ export function mountOrbit(home,button,enter){
       prepare();
     },
     snapshot,
-    connect(view,clouds){target=view;getClouds=clouds;if(queued)open()},
+    connect(view,clouds){
+      target=view;getClouds=clouds;
+      if(queued)requestAnimationFrame(open);
+    },
     get busy(){return queued||flight?.to===1||home.classList.contains('departing')}
   };
 }

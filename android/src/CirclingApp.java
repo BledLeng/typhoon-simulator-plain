@@ -9,7 +9,7 @@ public final class CirclingApp extends Application {
         super.onCreate();
         OpenWebViewSdk.preInit(new OpenWebViewConfig.Builder()
                 .dataDirectorySuffix("circling_chromium")
-                .initialBackgroundColor(0xff050c16)
+                .initialBackgroundColor(0xff020610)
                 .renderStrategy(OpenWebViewConfig.RenderStrategy.SURFACEVIEW)
                 .build());
     }

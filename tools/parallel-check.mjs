@@ -58,8 +58,12 @@ async function scenario(root,phase){
       }
       if(n===4&&!Array.from(db.patches.values()).some(p=>p.mailbox))throw Error('nest not parallel');
       for(const [id,mesh] of da.patches){
-        for(const key of ['water','temperature','convection','u','v','eyeWater','eyeVapor','soilHeat','soilWater','vapor','cold']){
-          const one=mesh[key],two=db.patches.get(id)[key];
+        for(const key of ['water','temperature','convection','u','v','eyeWater','eyeVapor','soilHeat','soilWater','vapor','cold',
+          'lift','anvilIce','outflowTop','inner.water','inner.low','inner.top']){
+          const read=m=>key.startsWith('inner.')?m.inner?.[key.slice(6)]:m[key];
+          const one=read(mesh),two=read(db.patches.get(id));
+          if(!one&&!two)continue;
+          if(!one||!two)throw Error('Missing '+key);
           for(let i=0;i<one.length;i++){
             if(one[i]!==two[i])throw Error(JSON.stringify({n,id,key,i,a:one[i],b:two[i]}));
           }

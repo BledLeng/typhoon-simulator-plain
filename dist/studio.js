@@ -31,9 +31,16 @@ function showSheet(name,cls=''){
   sheet.className=cls;sheet.showModal();sheet.scrollTop=0;
 }
 let game,lib,active,started=false,inspected,paths;
-const orbit=mountOrbit(home,$('play-game'),()=>{started=true;home.close()});
+const root=document.documentElement;
+const initialTap=home.classList.contains('waiting');
+home.onkeydown=null;
+function revealMap(){
+  root.removeAttribute('data-launch');
+  document.querySelector('.map-shell').inert=false;
+}
+const orbit=mountOrbit(home,$('play-game'),()=>{started=true;home.close()},revealMap);
 const direct=new URLSearchParams(location.search).get('case')==='pacific';
-export const blocked=()=>home.open||sheet.open;
+export const blocked=()=>home.open||sheet.open||document.documentElement.hasAttribute('data-sheet');
 export const refreshGlobe=()=>{if(home.open)orbit.snapshot()};
 function sync(){
   if(!game)return;
@@ -50,18 +57,22 @@ function localize(){
 }
 export function openHome(){
   localize();home.querySelector('output').textContent='';
-  home.showModal();orbit.show(started);sync();
+  if(!home.open)home.showModal();
+  orbit.show(started);sync();
 }
 export function attachStudio(weather,land,coast,view){
-  game=weather;paths=[land,coast];orbit.connect(view.camera,()=>game.clouds);sync();
-  $('manage-saves').disabled=false;
+  game=weather;paths=[land,coast];sync();
   $('manage-saves').onclick=async()=>{
     await ready;
     if(!home.open||sheet.open)return;
     showSheet(say('存档','Saved simulations'),'saves');
     showSaves({game,started,view,sheet,body,msg,loaded(){
-      inspected=undefined;started=true;sheet.close();home.close();
+      inspected=undefined;started=true;revealMap();sheet.close();home.close();
     }});
+  };
+  return ()=>{
+    orbit.connect(view.camera,()=>game.clouds);
+    $('manage-saves').disabled=false;
   };
 }
 const actions=$('studio-actions');
@@ -191,8 +202,11 @@ sheet.onclose=()=>{
   const leaving=sheet.getAnimations().map(a=>a.finished);
   Promise.allSettled(leaving).then(()=>{if(!sheet.open)body.replaceChildren()});
 };
-if(direct)started=true;
-else openHome();
+if(direct){started=true;revealMap()}
+else {
+  openHome();
+  if(initialTap)$('play-game').click();
+}
 const ready=fetch(new URL('./official-satellite.tmod',import.meta.url))
   .then(r=>r.text()).then(text=>{
     lib=new Mods(parseMod(text));inspected=undefined;sync();
@@ -213,7 +227,9 @@ function manager(){
     const desc=document.createElement('div'),title=document.createElement('strong'),source=document.createElement('small');
     title.textContent=display(mod);
     source.textContent=mod===lib.official?say('Circling 官方 · 卫星云图','Official · Circling'):mod.id;
-    desc.append(title,source);
+    const mark=document.createElement('span');
+    mark.className='plugin-icon';mark.setAttribute('aria-hidden','true');
+    desc.append(mark,title,source);
     const del=btn(say('删除','Remove'),()=>{
       const cancel=btn(say('取消','Cancel'),manager);
       row.replaceChildren(desc,cancel,btn(say('确认删除','Confirm removal'),()=>{
@@ -320,7 +336,9 @@ async function openPlate(mod,id,history=null){
   try{
     const [{Plates,suggested},observations]=await Promise.all([import('./plates.js'),history?.frames??game.clouds.observations(s)]);
     if(signal.aborted)return;
-    const frames=observationTimeline(observations,!!history);
+    // Fast cloud-top evolution in the first hours needs a shorter step.
+    // Archived storms still display their original frames without retiming.
+    const frames=observationTimeline(observations,!!history,12);
     const plates=new Plates(frames,mod.extent,...paths);
     const title=[s.trackCode,s.stormName].filter(Boolean).join(' ');
     if(title)$('studio-title').textContent=title+' · '+say('卫星云图','Satellite');

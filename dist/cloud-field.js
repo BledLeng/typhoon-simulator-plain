@@ -1,5 +1,5 @@
 import { random, clamp, smooth, sampleEnvironment, radiusOfMaximumWind } from './simulation.js?v=eye-42';
-import { bandAnomaly } from './eye-morphology.js?v=eye-42';
+import { wrappingAscent } from './eye-morphology.js?v=eye-42';
 import {outerWall, radialProfile} from './wind-profile.js';
 import { project, unproject } from './map-math.js';
 import { WORLD, longitudeDelta, isMediterranean } from './geography.js';
@@ -10,10 +10,13 @@ import { cloudProductPixels, isCloudProduct } from './cloud-products.js?v=cold-t
 import { longitudeNoiseAxis, addNoiseRow } from './noise-grid.js';
 import { pressureRange, pressureSurface } from './pressure-field.js';
 import { makeCloudKernel } from './moist-kernel-v2.js';
-import {overturn} from './cloud-overturning.js';
+import {bandReturn,overturn} from './cloud-overturning.js';
 import { UpperCloud } from './upper-cloud.js';
 import { precipitationField } from './precipitation.js';
 import {heightAt,outbreaks} from './cold-surge.js';
+import {scales} from './weather-scales.js';
+import {concentration,skinTemperature,updateOceanIce} from './sea-ice.js';
+import {wallSubsidence} from './eye-low-cloud.js';
 import {advanceSnow,initSnow,landAir,winterPixels} from './snow.js';
 import { precipitationPixels } from './precipitation-renderer.js';
 
@@ -30,6 +33,18 @@ export function cloudOpacity(water) {
   if (water >= 4) return 255;
   const alpha = alphaBins[Math.max(0, water * 1024) | 0];
   return alpha + (water >= alphaBoundary[alpha]);
+}
+
+// Correction in km to the tangent departure and its reverse. Integrate
+// rotation and fractional inflow in the translating frame, not the
+// environmental wind. A pure turn must keep a parcel at the same radius.
+export function addArc(arcs,i,x,y,angle,inward) {
+  const co=Math.cos(angle),sn=Math.sin(angle),back=Math.exp(clamp(inward,-.65,.65));
+  const a=co*back-1-inward,b=sn*back-angle;
+  const c=co/back-1+inward,d=sn/back-angle;
+  const k=4*i;
+  arcs[k]+=x*a+y*b;arcs[k+1]+=y*a-x*b;
+  arcs[k+2]+=x*c-y*d;arcs[k+3]+=y*c+x*d;
 }
 
 // Reduced-order moist layer, not 3-D NWP. Prognostic quantities are g/kg and °C;
@@ -59,7 +74,11 @@ export class MoistAtmosphere {
     this.seaCooling = new Float32Array(this.n);
     this.soilWater = new Float32Array(this.n); this.soilHeat = new Float32Array(this.n);
     this.convection = new Float32Array(this.n);
-    this.kernel = kernel || makeCloudKernel(this.n, this.height);
+    // The nested kernel reads four arc offsets per cell. A parent-only
+    // heap cannot be used here, even when its grid dimensions match.
+    this.kernel = (this.periodic || kernel?.arcs ? kernel : null)
+      || makeCloudKernel(this.n, this.height, !this.periodic);
+    this.arcs = this.periodic ? null : this.kernel?.arcs ?? new Float32Array(4*this.n);
     if (this.periodic) this.upperCloud = new UpperCloud(this.n);
   }
   noiseFactory() {
@@ -90,13 +109,24 @@ export class MoistAtmosphere {
     this.sampleMaps = null; this.seamSource = null;
   }
   refreshEnvironment(env, hours) {
-    this.seasonDay=env.seasonDay;
-    if (hours - this.envTime < 3 && this.initialized && this.envRevision === env.revision) return;
+    // Active, short-lived events need more than two updates per pulse.
+    const cadence=env.events?.some(e=>hours>=e.start && hours<e.start+e.duration+3)?1:3;
+    if (hours-this.envTime<cadence && this.initialized && this.envRevision===env.revision)return;
+    const seasonDay=env.seasonDay??240,offset=env.airOffset??0;
+    // A deliberate change of start date reinitialises seasonal cover.
+    // Normal midnight/month rollovers, restoring and the three-hour
+    // weather refresh never reset the accumulated snow/ice reservoirs.
+    const known=this.initialized && this.climateBase && this.envFields.temperature;
+    const reseason=known && this.seasonDay!==seasonDay;
+    const rebase=known && (reseason||this.climateBase.air!==offset||this.climateBase.sea!==env.seaTemperature);
+    const prior=rebase?this.envFields.temperature.slice():null;
+    this.seasonDay=seasonDay;
+    this.climateBase={air:offset,sea:env.seaTemperature};
     this.envTime = hours;
     this.envRevision = env.revision;
     const waves=outbreaks(env,hours,this.terrain);
     const day=(env.seasonDay??240)+hours/24;
-    const names = ['sst', 'humidity', 'shear', 'u', 'v', 'temperature', 'high', 'trough', 'itcz', 'cold', 'ohc', 'depth26', 'pressure', 'shearX', 'shearY', 'front', 'outbreak'];
+    const names = ['sst', 'humidity', 'shear', 'u', 'v', 'temperature', 'high', 'trough', 'itcz', 'cold', 'ohc', 'depth26', 'pressure', 'shearX', 'shearY', 'front', 'outbreak', 'mixedTemp', 'iceNormal', 'referenceHeight', 'solar'];
     for (const name of names) this.envFields[name] ||= new Float32Array(this.n);
     for (const name of ['upperU', 'upperV', 'targetVapor', 'shearCos', 'shearSin', 'convectiveActivity']) this.envFields[name] ||= new Float32Array(this.n);
     // These coefficients are functions of the ambient field only. Keep double
@@ -134,7 +164,23 @@ export class MoistAtmosphere {
         return this.refreshEnvironment(env,hours);
       }
     }else environmentRows(this,hours,day,0,this.height);
+    if(prior){
+      // Preserve the local weather anomaly and relative humidity instead
+      // of carrying a hot, humid summer air mass into a January start.
+      const ambient=this.envFields.temperature;
+      for(let i=0;i<this.n;i++){
+        const difference=ambient[i]-prior[i];
+        this.temperature[i]+=difference;
+        this.soilHeat[i]+=difference;
+        this.vapor[i]*=Math.exp(.059*difference);
+      }
+      this.lightTime=-Infinity;
+    }
+    if(reseason && this.periodic){
+      this.seaIce=null;this.snowpack=null;this.coverStamp=undefined;
+    }
     initSnow(this);
+    updateOceanIce(this,hours);
     if (this.initialized) return;
     const e = this.envFields, seedRow = new Float64Array(this.width);
     const seedAxes = [38, 12, 3].map(scale => longitudeNoiseAxis(this.lon, 512 / 280 / scale, (-40 * 512 / 280 - .5) / scale));
@@ -262,10 +308,10 @@ export class MoistAtmosphere {
       });
     }
   }
-  flow(systems, reuseGeometry = false) {
+  flow(systems, reuseGeometry = false, dt=0) {
     const e = this.envFields;
     this.hasTransportWind = true;
-    if (!this.periodic && reuseGeometry && this.flowGeometry?.environment === this.envTime) {
+    if (!this.periodic && reuseGeometry && this.flowGeometry?.environment === this.envTime && this.flowGeometry.dt===dt) {
       const g = this.flowGeometry;
       this.u.set(g.u); this.v.set(g.v); this.dryMix.set(g.dryMix); this.dryVapor.set(g.dryVapor);
       this.lift.fill(0); this.sink.set(g.sink);
@@ -283,7 +329,10 @@ export class MoistAtmosphere {
     const geometry = this.periodic ? null : (this.flowGeometry ||= {
       ...Object.fromEntries(['u', 'v', 'dryMix', 'dryVapor', 'sink', 'moistLift', 'moistSink'].map(key => [key, new Float64Array(this.n)])),
     });
-    if (geometry) { geometry.sink.fill(0); geometry.moistLift.fill(0); geometry.moistSink.fill(0); }
+    if (geometry) {
+      geometry.sink.fill(0); geometry.moistLift.fill(0); geometry.moistSink.fill(0);
+      geometry.dt=dt;this.arcs.fill(0);
+    }
     this.u.set(e.u); this.v.set(e.v); this.lift.fill(0); this.sink.fill(0);
     this.dryMix.fill(0); this.dryVapor.fill(0);
     this.coreSupport.fill(0);
@@ -326,12 +375,16 @@ export class MoistAtmosphere {
       // A closed convecting wall drives a compensating interior downdraft
       // BEFORE the eye becomes cloud-free. Using optical visibility as the
       // only source of descent trapped intense storms beneath their overcast.
-      const wallDescent = smooth(48,72,s.wind) * smooth(.5,.84,s.coreSymmetry ?? 0)
-        * smooth(.25,.72,s.warmCore ?? 0) * smooth(.55,.88,s.organization)
-        * (1 - smooth(8,20,this.sample(e.shear,center.x,center.y)))
-        * (1 - smooth(.15,.7,s.dryIntrusion || 0)) * inner * (1 - hybrid);
+      const wallDescent=wallSubsidence(s,this.sample(e.shear,center.x,center.y));
       const coreDescent = Math.max(s.eye || 0,wallDescent) * (1-transition);
       const wallClosure = smooth(.08,.65,coreDescent);
+      // Warm-core recirculation: compare the rate of turning to the time
+      // needed to replenish buoyancy over the ocean. Weak, tilted and
+      // replacing cores cannot feed coherent ascent across the dry sector.
+      const recharge = s.kind === 'disturbance' && !s.absorbedBy
+        ? coherence * smooth(.45,.84,s.warmCore || 0) * smooth(.42,.76,s.sustainedHeating ?? 0)
+          * (1 - .92*outer) * (1 - smooth(.12,.52,s.dryIntrusion || 0))
+        : 0;
       let coreConvection = 0;
       if (mature > .35) {
         const y = clamp(Math.round(center.y), 0, this.height-1);
@@ -343,7 +396,6 @@ export class MoistAtmosphere {
       // Mass return follows the current source, not peak winds. A weakening
       // updraft must stop draining the low-level feeder flow.
       const exportRate = mature * smooth(.001,.085,coreConvection);
-      const band = !anti && !extra ? s.eyeBand || 0 : 0, angle = s.rotation || 0;
       const moatContrast = outer ? smooth(.12, .85, (cycle.radius - rmw) / rmw) : 0;
       this.forStorm(s, Math.min(s.customRadius ? 6500 : 1500, s.radius * 2.5), (i, dx, dy, r) => {
         // The centre has no tangential direction, but must still subside.
@@ -357,12 +409,13 @@ export class MoistAtmosphere {
         const tangential = s.wind * 3.6 * radialProfile(r, rmw, inner, outer * secondary, taper, terrainFactor);
         // Mature eyewall convergence must not continue unchanged into the eye:
         // that used to lift/condense the centre faster than subsidence cleared it.
-        const lane = band > .01 ? bandAnomaly(r / rmw, dx / r, dy / r, angle, sign, band) : 0;
-        const vent = 1 - .7 * Math.max(0, lane);
-        const eyeInterior = !anti ? coreDescent * (1 - smooth(rmw * .35, rmw, r)) * vent : 0;
+        const eyeInterior = !anti ? coreDescent * (1 - smooth(rmw * .35, rmw, r)) : 0;
         const inflow = tangential * .13 * s.organization * (1 - eyeInterior) * (anti ? -1 : 1);
         this.u[i] += (-sign * dy * tangential - dx * inflow) / r + driftU * taper;
         this.v[i] += (sign * dx * tangential - dy * inflow) / r + driftV * taper;
+        if(geometry && tangential*dt>.02*r){
+          addArc(this.arcs,i,dx,dy,sign*tangential*dt/r,inflow*dt/r);
+        }
         // Convergent boundary-layer flow lifts moist air across a resolved
         // eyewall and rain envelope; no painted spiral or fixed cloud sprite.
         if (anti) {
@@ -425,34 +478,56 @@ export class MoistAtmosphere {
           // Wind-enhanced surface flux can rebuild a cool parcel's energy
           // during its transit over warm water. A cold wake limits recovery.
           const recovery=warmWater*smooth(27,103,tangential)*smooth(.3,2.8,e.sst[i]-this.seaCooling[i]-this.temperature[i]);
-          const loading=smooth(.35,2.2,this.cold[i]+.21*this.water[i])*(1-.83*recovery);
+          // Surface flux is not instantaneous recovery of the entire
+          // column. A precipitating parcel carries the low-entropy wake
+          // of the last band into the next sector. Follow the upstream
+          // cold pool and let an active updraught resist dilution.
+          const wetLoad=this.cold[i]+.23*this.water[i];
+          // An organized warm core has a continuous, fast inflow of
+          // enthalpy. Its overturning already accounts for inner descent.
+          const isolated=1-.80*coherence*(1-smooth(2.25,5.8,r/rmw));
+          const loading=smooth(.42,2.38,.68*wetLoad+.32*pool)*(1-.53*recovery)*isolated;
+          const stratiform=.061/(.061+this.convection[i]);
+          const stable=loading*stratiform;
           // New ascent favours the leading edge of an outflow boundary.
           // Its wake descends until the ocean restores the buoyancy.
-          const cells=smooth(.36,.86,.48*e.activitySector[i]+.49*supply+.17*directional
-            +.25*gust-.32*loading+.09*recovery);
+          const cells=smooth(.38,.85,.42*e.activitySector[i]+.46*supply+.15*directional
+            +.27*gust-.30*loading-.19*stable+.08*recovery);
           const inflowFlux=feederStrength*warmWater*boundaryInflow*envelope;
           feeder=inflowFlux*ventilation*cells;
           // Rain-cooled outflow requires a rain source. Previously clear,
           // subsaturated sectors had the strongest permanent downdraft.
-          interband=inflowFlux*(1-cells)*(.038*loading+.028*gust+.035*pool/(.6+pool));
+          interband=inflowFlux*((1-cells)*(.058*loading+.025*gust+.038*pool/(.6+pool))
+            +.057*stable)*isolated;
         }
         // An organized inner wall is an outcome reserved for mature moist
         // cores. A dry, moderate storm must not be forced into a uniform torus.
         const coreWidth = rmw * (.85 - .35 * coherence);
         const ascentCenter = localCore * (.55 + .45 * wallClosure);
-        const coreLift = s.organization * terrainFactor * terrainFactor * ((.22 + .2 * coherence) * inner * (1 + .88 * lane) * Math.exp(-(((r - ascentCenter) / coreWidth) ** 2))
-          + .25 * Math.max(0, lane)
+        const coreLift = s.organization * terrainFactor * terrainFactor * ((.22 + .2 * coherence) * inner * Math.exp(-(((r - ascentCenter) / coreWidth) ** 2))
           + .44 * outer * secondary
           + .82 * feeder
           + .12 * (1 - eyeInterior) * Math.exp(-r / Math.max(80, s.radius * .8)));
         const activation=e.activitySector[i]+(1-e.activitySector[i])
           *(.52*this.coreSupport[i]+.34*feeder);
-        const moistLift=frontal*(1+shearContrast*directional)*activation*coreLift;
+        let moistLift=frontal*(1+shearContrast*directional)*activation*coreLift;
+        if(recharge>0 && !this.land[i] && tangential>42 && e.shear[i]<15){
+          const surface=e.sst[i]-this.seaCooling[i];
+          const fuel=smooth(25,29,surface)*smooth(.1,2.2,surface-this.temperature[i]);
+          const trapped=smooth(.18,.72,tangential/r)*smooth(42,96,tangential);
+          const moist=smooth(.6,.92,moistureSector)*(1-smooth(5,15,e.shear[i]));
+          const renewal=recharge*trapped*moist*fuel*terrainFactor*(1-eyeInterior);
+          this.coreSupport[i]=Math.max(this.coreSupport[i],renewal);
+          // Compete with established plumes for buoyancy. No extra water
+          // is inserted; the moist step still has to reach saturation.
+          const spent=smooth(1.05,2.4,this.water[i])*smooth(.04,.22,this.convection[i]);
+          moistLift+=renewal*smooth(.65,2,r/rmw)*(1-spent)*Math.max(0,.56-.76*moistLift);
+        }
         this.lift[i] += moistLift*smooth(.62,1,moistureSector)*coldSuppression;
         // An interrupted sector cannot keep the undamaged eye's prescribed
         // clearing/downward return circulation. Condensate still evolves in
         // step(); no mountain mask is ever applied to rendered cloud alpha.
-        const eyeSink = coreDescent * vent * terrainFactor * (1.4 + .8 * wallDescent)
+        const eyeSink = coreDescent * terrainFactor * (1.4 + .8 * wallDescent)
           * Math.exp(-((r / (rmw * (.55 + .16 * wallDescent))) ** 2));
         this.sink[i] += eyeSink;
         // Compensating descent outside organized convection. Weak lows do not
@@ -575,8 +650,8 @@ export class MoistAtmosphere {
       : x => clamp(x, 0, w - 1.001);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      const bx = longitude(x - (u[i] + upperU[i]) * dt / kmx[y]);
-      const by = clamp(y + (v[i] + upperV[i]) * dt / kmy[y], 0, h - 1.001);
+      const bx = longitude(x - ((u[i]+upperU[i])*dt-(this.arcs?this.arcs[4*i]:0))/kmx[y]);
+      const by = clamp(y + ((v[i]+upperV[i])*dt-(this.arcs?this.arcs[4*i+1]:0))/kmy[y], 0, h - 1.001);
       const ix = Math.floor(bx), iy = Math.floor(by), a = bx - ix, b = by - iy, j = iy * w + ix;
       const jr = ix === w - 1 ? iy * w : j + 1;
       const q00 = water[j], q10 = water[jr], q01 = water[j + w], q11 = water[jr + w];
@@ -585,8 +660,8 @@ export class MoistAtmosphere {
     }
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      const bx = longitude(x + (u[i] + upperU[i]) * dt / kmx[y]);
-      const by = clamp(y - (v[i] + upperV[i]) * dt / kmy[y], 0, h - 1.001);
+      const bx = longitude(x + ((u[i]+upperU[i])*dt+(this.arcs?this.arcs[4*i+2]:0))/kmx[y]);
+      const by = clamp(y - ((v[i]+upperV[i])*dt+(this.arcs?this.arcs[4*i+3]:0))/kmy[y], 0, h - 1.001);
       const ix = Math.floor(bx), iy = Math.floor(by), a = bx - ix, b = by - iy, j = iy * w + ix;
       const jr = ix === w - 1 ? iy * w : j + 1;
       const reverse = (predicted[j] * (1-a) + predicted[jr] * a) * (1-b)
@@ -596,8 +671,9 @@ export class MoistAtmosphere {
     return corrected;
   }
   step(dt, systems, reuseGeometry = false) {
-    this.flow(systems, reuseGeometry);
+    this.flow(systems, reuseGeometry, dt);
     if(this.periodic)overturn(this,dt);
+    else bandReturn(this);
     const transported = !this.kernel && this.secondOrderTransport !== false ? this.advectCloud(dt) : null;
     const [q1, c1, t1, p1] = this.next, e = this.envFields, w = this.width;
     const convection = this.convection, convectionNext = this.convectionNext ||= new Float32Array(this.n);
@@ -623,9 +699,9 @@ export class MoistAtmosphere {
       for (let x = 0; x < w; x++) {
       const i = y * w + x, left = x ? i - 1 : (periodic ? i + w - 1 : i), right = x < w - 1 ? i + 1 : (periodic ? i - w + 1 : i);
       const above = aboveRow + x, below = belowRow + x;
-      const rawX = x - u[i] * dt / kmx;
+      const rawX = x - (u[i]*dt-(this.arcs?this.arcs[4*i]:0))/kmx;
       const bx = periodic ? (rawX < 0 || rawX >= w ? rawX - Math.floor(rawX / w) * w : rawX) : clamp(rawX, 0, w - 1.001);
-      const by = clamp(y + v[i] * dt / kmy, 0, h - 1.001);
+      const by = clamp(y + (v[i]*dt-(this.arcs?this.arcs[4*i+1]:0))/kmy, 0, h - 1.001);
       const ix = Math.floor(bx), iy = Math.floor(by), a = bx - ix, b = by - iy, j = iy * w + ix;
       const aa = (1 - a) * (1 - b), ab = a * (1 - b), ba = (1 - a) * b, bb = a * b;
       const jr = ix === w - 1 ? iy * w : j + 1;
@@ -721,7 +797,7 @@ export class MoistAtmosphere {
         soilHeat[i] += (ambientTemperature[i] - soilHeat[i]) * relaxT - evaporation * .12;
       }
       cold += rain * .8 + evaporated * .5 - cold * coldRate;
-      q1[i] = clamp(q, 0, 40); c1[i] = clamp(c, 0, 8); t1[i] = clamp(t, -25, 40); p1[i] = clamp(cold, 0, 8);
+      q1[i] = clamp(q, 0, 40); c1[i] = clamp(c, 0, 8); t1[i] = t; p1[i] = clamp(cold, 0, 8);
       }
     }
     this.finishStep();
@@ -775,24 +851,55 @@ export class MoistAtmosphere {
     const radius = radiusOfMaximumWind(s), rx = radius / this.kmx[row], ry = radius / this.kmy[row];
     // A coarse global cell cannot distinguish the eye from its wall.
     if (s.kind !== 'disturbance' || Math.min(rx, ry) < 2) return {};
-    let sum = 0, squared = 0, cover = 0, heating = 0;
-    for (let j = 0; j < 16; j++) {
-      const angle = j * Math.PI / 8, x = Math.cos(angle), y = Math.sin(angle);
+    let sum = 0, squared = 0, cover = 0, heating = 0, total = 0;
+    const sectors = this.wallSectors ??= new Float32Array(32);
+    const moments = this.wallMoments ??= new Float64Array(5 * 3);
+    moments.fill(0);
+    for (let j = 0; j < sectors.length; j++) {
+      const angle = j * Math.PI / 16, x = Math.cos(angle), y = Math.sin(angle);
       const dx=rx*x,dy=ry*y;
-      const ring = .5 * (this.sample(this.water, p.x + dx, p.y + dy)
-        + this.sample(this.water, p.x + 1.6*dx, p.y + 1.6*dy));
-      // A cold eyewall needs sustained latent heating, not just remnant
-      // condensate. Use the same transported updraft memory and optical
-      // depth as the IR observer. Never sample a colour or the clear eye.
-      const rate=.5*(this.sample(this.convection,p.x+dx,p.y+dy)
-        +this.sample(this.convection,p.x+1.6*dx,p.y+1.6*dy));
-      heating+=rate/(rate+.045)*(1-Math.exp(-2.8*ring));
+      // Score collocated condensate AND latent heat. Allow a sloping wall
+      // or an outer wall during replacement; isolated towers alone cannot
+      // support the entire circumference. No eye opening or palette required.
+      let ring=0,active=0,best=0,depth=0,previous=0,paired=0;
+      for (let k=0;k<5;k++) {
+        const r=.85+k*.35, px=p.x+r*dx, py=p.y+r*dy;
+        const w=this.sample(this.water,px,py);
+        const c=this.sample(this.convection,px,py);
+        const a=c/(c+.045), opacity=1-Math.exp(-2.8*w);
+        // Transported anvil height is not a source of latent heat. A
+        // neighbouring tower shading a gap cannot spin up this sector.
+        const deep=opacity*smooth(.38,1.85,w)*smooth(.55,.812,a)*smooth(.23,.69,a);
+        moments[3*k]+=deep;
+        moments[3*k+1]+=deep*x;
+        moments[3*k+2]+=deep*y;
+        paired=Math.max(paired,Math.min(deep,previous));
+        previous=deep;
+        if(k<3){ring+=w/3;active+=a*opacity/3;}
+        best=Math.max(best,deep);
+        depth+=deep/5;
+      }
+      heating+=active;
+      // A narrow coil can cross every spoke. A broad source also has
+      // adjacent convective columns, even if the wall is not concentric.
+      sectors[j]=.12*best+.33*paired+.55*depth;
+      total+=sectors[j];
       sum += ring; squared += ring * ring;
       cover += this.sample(this.water, p.x + rx * .3 * x, p.y + ry * .3 * y);
     }
-    const mean = sum / 16, deviation = Math.sqrt(Math.max(0, squared / 16 - mean * mean));
+    // The weakest continuous quadrant distinguishes a ventilated core
+    // from equally many small gaps between active cells, also across north.
+    let window=0, weakest=1;
+    for(let j=0;j<sectors.length+7;j++){
+      window+=sectors[j&31];
+      if(j>=8)window-=sectors[(j-8)&31];
+      if(j>=7)weakest=Math.min(weakest,window/8);
+    }
+    const mean = sum / 32, deviation = Math.sqrt(Math.max(0, squared / 32 - mean * mean));
     return { coreSymmetry: smooth(.05, .4, mean) * clamp(1 - deviation / (mean + .05), 0, 1),
-      coreCloud: cover / 16, coreHeating:heating/16, coreResolved: true };
+      coreCloud: cover / 32, coreHeating:heating/32,
+      coreClosure:clamp(.6*weakest+.4*total/32,0,1),
+      coreBand:wrappingAscent(moments, s.lat), coreResolved: true };
   }
   dynamicsAt(x, y) {
     const row = clamp(Math.round(y), 0, this.height - 1), dx = 2 * this.kmx[row], dy = 2 * this.kmy[row];
@@ -813,6 +920,7 @@ export class MoistAtmosphere {
     if(this.snowpack) {
       result.snowpack=this.sample(this.snowpack,p.x,p.y);
       result.ice=this.sample(this.iceSheet,p.x,p.y)>127;
+      result.seaIce=100*concentration(this.sample(this.seaIce,p.x,p.y));
     }
     result.humidity = clamp(this.sample(this.vapor, p.x, p.y) / saturation(result.temperature) * 100, 0, 100);
     result.water = this.sample(this.water, p.x, p.y);
@@ -851,7 +959,7 @@ export class MoistAtmosphere {
       data:new Int16Array(this.n)};
   }
   pixels(layer = 'cloud', blend = 1, previous = this.next[1], probe = null) {
-    if(layer==='snow'||layer==='outbreak')return winterPixels(this,layer);
+    if(layer==='snow'||layer==='outbreak'||layer==='sea-ice')return winterPixels(this,layer);
     if(layer==='precipitation')return precipitationPixels(this,precipitationField(this));
     if (layer !== 'cloud' && isCloudProduct(layer)) return cloudProductPixels(this, layer);
     const pixels = new Uint8ClampedArray(this.n * 4);
@@ -888,7 +996,8 @@ export class MoistAtmosphere {
         return pixels;
       }
     }
-    const limits = { sst: [12, 32], ohc: [0, 140], humidity: [25, 100], shear: [0, 40], temperature: [-25, 35], cooling: [0, 6] };
+    const limits = { ohc: [0, 140], humidity: [25, 100], shear: [0, 40], cooling: [0, 6] };
+    const scale=scales[layer];
     const pressure = layer === 'pressure' ? pressureSurface(this) : null;
     const [minimum, maximum] = pressure ? pressureRange(this.systems) : limits[layer] || [0,1];
     for (let i = 0; i < this.n; i++) {
@@ -901,9 +1010,15 @@ export class MoistAtmosphere {
       } else {
         const value = pressure ? pressure[i] : layer === 'temperature' ? this.temperature[i] : layer === 'humidity'
           ? this.vapor[i] / saturation(this.temperature[i]) * 100 : layer === 'cooling' ? this.seaCooling[i]
-          : layer === 'sst' ? this.envFields.sst[i] - this.seaCooling[i]
+          : layer === 'sst' ? skinTemperature(this,i)
           : layer === 'ohc' ? Math.max(0, this.envFields.ohc[i] - .409 * this.seaCooling[i] * this.envFields.depth26[i] * .5) : this.envFields[layer][i];
         if(probe)probe.data[i]=Math.round(value*10);
+        if(scale?.palette){
+          if(layer==='sst'&&this.land[i])continue;
+          const c=scale.palette[clamp(Math.round((value-scale.min)*10),0,scale.palette.length-1)];
+          pixels[k]=c[0];pixels[k+1]=c[1];pixels[k+2]=c[2];pixels[k+3]=211;
+          continue;
+        }
         const a = clamp((value - minimum) / (maximum - minimum), 0, 1);
         pixels[k] = 40 + a * 210; pixels[k + 1] = 80 + Math.sin(a * Math.PI) * 140;
         pixels[k + 2] = 235 - a * 200; pixels[k + 3] = 165;
@@ -962,7 +1077,7 @@ export function environmentRows(f,hours,day,first,end){
       + (anomaly-.45)*65*(1-.42*dryBreak), 20, 103);
     f.envFields.temperature[i] += (anomaly - .5) * 3;
     if(f.land[i]) e.temperature[i]=landAir(e.temperature[i],e.sst[i],f.lat[y],day,
-      heightAt(f.terrain,f.lon[x],f.lat[y]));
+      heightAt(f.terrain,f.lon[x],f.lat[y]),e.referenceHeight[i],e.solar[i]);
     // Subgrid instability modulates physical uplift, never image alpha. Its
     // geographical scale is shared by parent/nests; advection then organizes
     // the resulting condensate into bands. No prescribed rotating spiral.

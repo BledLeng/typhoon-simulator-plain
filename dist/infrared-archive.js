@@ -14,6 +14,7 @@ export function observeIR(observer,field,center,span,queue,profiles){
   const width=Math.ceil(cx+half*sx)+guard-x,height=Math.min(h,Math.ceil(cy+.75*half*sy)+guard)-y;
   const samples=new Uint16Array(width*height);
   const tile={samples,width,height,sx,sy,cx:cx-x,cy:cy-y,encoding:observer.gl?'tb':'radiance'};
+  if(profiles?.scene)tile.scene={...profiles.scene,origin:[x/sx-Math.PI,field.top+y/sy]};
   if(profiles?.length){
     tile.profiles=[];
     for(const p of profiles){

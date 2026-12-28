@@ -2,7 +2,7 @@
 import { isInfrared, scaleRGBA } from './satellite-scales.js?v=ott-magenta-48';
 import {solarPosition,daylight} from './day-night.js?v=global-39';
 import {lowCloudHeight} from './eye-low-cloud.js';
-import {cloudTopTemperature} from './cloud-thermodynamics.js?v=cold-towers-52';
+import {cloudTopTemperature,layeredRadiance} from './cloud-thermodynamics.js?v=cold-towers-52';
 export const isCloudProduct = layer => layer === 'cloud' || layer === 'day-night' || layer === 'convection' || isInfrared(layer);
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
@@ -53,8 +53,9 @@ export function cloudDiagnostic(field,i,tropopauseKm) {
   return {activity,surface,top:topOf(water,activity,tropopauseKm,field.temperature[i],surface),emissivity:emissivityOf(water)};
 }
 export function infraredIndex(field,i,tropopause,water=Math.max(0,field.water[i]),activity=activityOf(field.convection[i]),e=emissivityOf(water)){
-  const surface=surfaceOf(field,i), top=topOf(water,activity,tropopause,field.temperature[i],surface);
-  const mixed=lowerRadiance(field,i,surface)*(1-e)+radianceSample(top)*e;
+  const surface=surfaceOf(field,i);
+  const mixed=layeredRadiance(water,field.anvilIce?.[i]||0,activity,tropopause,
+    field.temperature[i],surface,lowerRadiance(field,i,surface),radianceSample);
   return Math.round(clamp(mixed/maxRadiance,0,1)*16383);
 }
 export function cloudProductPixels(field,layer) {
@@ -98,8 +99,8 @@ export function dayNightPixels(field,pixels=field.pixels('cloud',1,field.water))
       if(d===1)continue;
       const water=Math.max(0,field.water[i]), high=emissivityOf(water),surface=surfaceOf(field,i);
       const low=emissivityOf(Math.max(0,field.eyeWater?.[i]||0)), e=high+low*(1-high);
-      const top=topOf(water,activityOf(field.convection[i]),trop,field.temperature[i],surface);
-      const mixed=lowerRadiance(field,i,surface)*(1-high)+radianceSample(top)*high;
+      const mixed=layeredRadiance(water,field.anvilIce?.[i]||0,activityOf(field.convection[i]),
+        trop,field.temperature[i],surface,lowerRadiance(field,i,surface),radianceSample);
       const gray=bw[4*Math.round(clamp(mixed/maxRadiance,0,1)*16383)]/255;
       const cold=clamp(1.35*gray-.30,0,1), cloud=e*(.35+.65*cold), clear=.82*(1-cloud);
       const k=4*i,lit=d*pixels[k+3]/255,dark=1-d,alpha=lit+dark*(cloud+clear);

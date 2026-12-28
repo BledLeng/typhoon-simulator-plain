@@ -1,9 +1,12 @@
 // Only this distribution's immutable paths are eligible. Check the live
 // server first so edits on the local development port are visible on reload.
-const cacheName = 'circling-atlas-29';
+const cacheName = 'circling-atlas-41';
 const paths = new Set([
+  "preferences.js", "workspace.js", "workspace.css", "agency.js", "desk.js",
   "app.js", "device.js", "touch.css", "instruments.css",
   "corners.js", "uikit-g2.js",
+  "surface-normals.generated.js", "polar-ice.generated.js", "sea-ice.js", "weather-scales.js",
+  "wind-field.js", "wind-view.js", "event-composer.js", "events.css",
   "interaction.js","interaction.css","plate-viewer.js",
   "studio.js", "coffee.js", "studio.css", "orbit.js", "orbit.webp", "earth.webp", "official-satellite.tmod",
   "observation-time.js", "infrared-archive.js", "thermal-view.js",
@@ -21,7 +24,7 @@ const paths = new Set([
   "cloud-detail.js",
   "cloud-field.js",
   "cloud-overturning.js",
-  "cloud-sampling.js", "satellite-view.js", "bitmap-alpha.js",
+  "cloud-sampling.js", "cloud-parcels.js", "marine-cells.js", "satellite-view.js", "bitmap-alpha.js",
   "cloud-kernel.js",
   "cloud-kernel.wasm",
   "cloud-parallel.wasm", "cloud-team.js", "cloud-stripe.js", "nest-job.js",
@@ -43,7 +46,7 @@ const paths = new Set([
   "day-night.js",
   "environment-config.js",
   "environment-editor.js",
-  "eye-low-cloud.js",
+  "eye-low-cloud.js","inner-columns.js",
   "eye-morphology.js",
   "eye.generated.js",
   "geography.js",

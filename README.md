@@ -8,7 +8,7 @@ A typhoon moves west across the Philippine Sea. Where did it take the most heat 
 
 Circling runs a global cyclone simulation on your device. Start with a random world or create a disturbance and steer it yourself. **All storms and satellite images here are simulated. This is not a forecast or live weather feed.**
 
-**[What's new in 1.0.9](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.9)** · [Two-minute 4K film](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.9/Circling-1.0.9-4K.mp4) · [01E Jicama crosses 180° · 25 s](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.9/Circling-01E-Jicama-1080p.mp4)
+**[What's new in 1.0.17](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.17)** · [4K film · 2:18](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.17/Circling-1.0.17-4K.mp4) · [1080p film](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.17/Circling-1.0.17-1080p.mp4)
 
 ## Downloads
 
@@ -19,6 +19,18 @@ Circling runs a global cyclone simulation on your device. Start with a random wo
 | Android 11+ | [ARM64 APK](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-Android-arm64.apk) | Test build, locally signed. Bundled Chromium runs offline, independent of Android System WebView. Engine updates ship with the APK. |
 
 [Release notes and checksums](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest) · [Source license](LICENSE) · [Data credits](dist/data/README.md)
+
+## You decide when to issue an advisory
+
+Open **Settings → Split view** to keep the storm list and layers beside the map. Drag the divider to resize it. The layout remembers your choice across launches; on narrow screens the list becomes a horizontal strip.
+
+[![Haixing and the layer selector in split view](docs/views/en-split.jpg)](docs/views/en-split.jpg)
+
+Turn on **Weather agency**. You can also choose **Pause on detection**. Select a system, choose **Grade**, pick a name from its basin's list or leave it unnamed, then issue an advisory. Use **Review** to revise the grade later. The advisory belongs to this simulation. It does not change the model wind or pressure, and the history travels with your save.
+
+[![Haixing, two advisories 24 simulated hours apart](docs/views/en-agency.jpg)](docs/views/en-agency.jpg)
+
+In the film, two runs start with the same 107 kt storm. After 24 simulated hours it reaches **123 kt** in the control run and weakens to **44 kt** after a strong shear event. In the second half you can watch a new eyewall develop over the Atlantic, then follow two other storms as they approach and move apart. [Scenes, setup and limitations](docs/1.0.17.md).
 
 ## One storm, four questions
 
@@ -37,7 +49,7 @@ These four views show `01W` at **19:00 on day one**. The simulation used seed 11
 
 [![Circling globe, saves and plugin controls](docs/views/en-home.jpg)](docs/views/en-home.jpg)
 
-- **Enter the map.** Select the globe. The top-left swirl opens language and credits. Return with the back arrow; the globe shows clouds from your current world.
+- **Enter the map.** Select the globe. Change the language or open credits from Settings. Return with the back arrow; the globe shows clouds from your current world.
 - **Create.** In Satellite, click open water with a mouse or press and hold on a touchscreen. Pick a disturbance, set the radius, then expand **Creation options** and confirm. Choose a random initial circulation radius (70–800 km), or set one from 70 to 2,600 km. Pinch, double-tap or use the mouse wheel to zoom.
 - **Watch or steer.** Selecting a storm only opens its bar. Expand the name for details. Choose the steering action or press **Shift** to change heading; **Esc** releases it. The environment still controls speed.
 - **Time.** Select the time to pause or resume. Select the date to reveal the slider and schedule a stop. It does not rewind the simulation. Select × to cancel. The speed menu sets a target between 1 and 24 simulated hours per second; the measured rate is shown separately.

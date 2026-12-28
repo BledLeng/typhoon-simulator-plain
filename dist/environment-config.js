@@ -2,7 +2,8 @@
 // not a calibrated forecast. Event duration is in simulated hours.
 export const ENV_CONTROLS = [
   { key: 'backgroundPressure', label: '背景气压', min: 1000, max: 1025, step: 1, unit: 'hPa', group: '基础' },
-  { key: 'seaTemperature', label: '热带海温', min: 22, max: 32, step: .5, unit: '°C', group: '基础' },
+  { key: 'seaTemperature', label: '热带海温', min: 15, max: 38, step: .5, unit: '°C', group: '基础' },
+  { key: 'airOffset', label: '全球气温异常', min: -45, max: 25, step: .5, unit: '°C', group: '基础' },
   { key: 'humidity', label: '环境湿度', min: 30, max: 98, step: 2, unit: '%', group: '基础' },
   { key: 'shear', label: '背景风切变', min: 0, max: 40, step: 1, unit: 'm/s', group: '基础' },
   { key: 'mixedLayer', label: '暖水层深度', min: 15, max: 160, step: 5, unit: 'm', group: '基础' },
@@ -29,25 +30,39 @@ export function setEnvironmentValue(env, key, value) {
   return true;
 }
 export function startEnvironmentEvent(env, type, hours, options = {}) {
-  if (!ENV_EVENTS[type]) return false;
-  const { intensity = 1, duration = 48, lon = 135, lat = 18 } = options;
-  if (![hours, intensity, duration, lon, lat].every(Number.isFinite)) return false;
+  if (!Object.hasOwn(ENV_EVENTS,type)) return false;
+  const { intensity = 1, duration = 48, lon, lat, radius = 1200, drop = intensity*12 } = options;
+  if (![hours, intensity, duration, lon, lat, radius, drop].every(Number.isFinite) || Math.abs(lat)>85) return false;
   env.events = (env.events || []).filter(e => hours < e.start + e.duration);
   if (env.events.length >= 6) return false;
-  env.events.push({ type, start: hours, duration: clamp(duration, 12, 120), intensity: clamp(intensity, .25, 2), lon, lat });
+  env.events.push({ type, start:hours, duration:clamp(duration,6,168), intensity:clamp(intensity,.25,3),
+    lon:((lon+180)%360+360)%360-180, lat, radius:clamp(radius,250,2600),
+    ...(type==='cold'?{drop:clamp(drop,1,50)}:{}) });
   env.revision = (env.revision || 0) + 1;
   return true;
 }
 export function environmentEventEffects(env, lon, lat, hours) {
-  const result = { cold: 0, shear: 0, moist: 0, monsoon: 0 };
+  const result = { cold: 0, shear: 0, moist: 0, monsoon: 0, u:0, v:0 };
   for (const event of env.events || []) {
+    // Directional cold pools share the terrain solver; legacy events retain their old profile.
+    if(event.type==='cold' && event.drop>0)continue;
     const age = hours - event.start;
     if (age < 0 || age >= event.duration || !(event.type in result)) continue;
     const ramp = Math.min(6, event.duration / 4);
     const envelope = smooth(age / ramp) * smooth((event.duration - age) / ramp);
     const delta = ((lon - event.lon + 540) % 360 + 360) % 360 - 180;
-    const dx = delta * Math.cos(lat * Math.PI / 180) * 111.2, dy = (lat - event.lat) * 111.2;
-    result[event.type] += envelope * event.intensity * Math.exp(-(dx * dx + dy * dy) / 1800 ** 2);
+    const radius=event.radius||1800;
+    const dx=delta*Math.cos((lat+event.lat)*Math.PI/360)*111.2/radius;
+    const dy=(lat-event.lat)*111.2/radius;
+    const influence=envelope*event.intensity*Math.exp(-dx*dx-dy*dy);
+    result[event.type]+=influence;
+    if(event.type==='monsoon'){
+      // A forced convergence zone is local to the selected basin, even
+      // away from the climatological Pacific trough. Winds are km/h.
+      const sign=event.lat<0?-1:1;
+      result.u+=influence*(9-14*sign*dy-5*dx);
+      result.v+=influence*(8*sign*dx-7*dy);
+    }
   }
   return result;
 }

@@ -31,9 +31,9 @@ function aligned(frame){
   return {data:out,dx,dy,weight:mesh.weight??1};
 }
 
-export function observationTimeline(records,exact=false){
+export function observationTimeline(records,exact=false,samplesPerHour=8){
   const first=records[0],last=records.at(-1),duration=last.hour-first.hour;
-  const steps=duration>0?Math.min(319,Math.max(records.length-1,Math.ceil(duration*8-1e-6))):0;
+  const steps=duration>0?Math.min(319,Math.max(records.length-1,Math.ceil(duration*samplesPerHour-1e-6))):0;
   // The timeline holds references to every record. A WeakMap would keep
   // all 320 expanded grids alive until the whole studio closed.
   const cache=new Map();

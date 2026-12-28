@@ -4,7 +4,7 @@ import {radiusOfMaximumWind} from './simulation.js?v=eye-42';
 import {scanRows} from './cloud-sampling.js';
 import {enhancementTexture} from './satellite-scales.js?v=ott-magenta-48';
 import {solarPosition,TWILIGHT_SINE} from './day-night.js?v=global-39';
-import {cloudShadowGLSL,studioLightGLSL} from './cloud-shadow.js?v=cloud-material-49';
+import {cloudShadowGLSL,scanLightGLSL} from './cloud-shadow.js?v=cloud-material-49';
 import {random} from './simulation.js?v=eye-42';
 import {cloudThermodynamicsGLSL} from './cloud-thermodynamics.js?v=cold-towers-52';
 
@@ -110,7 +110,7 @@ void main(){
 const vortex=head+`
 uniform vec4 host; // continuous centre, circulation radius km, RMW km
 uniform vec4 state; // wind km/h, signed rotation, organization, eye ventilation
-uniform vec4 walls; // band amplitude, phase, secondary radius / RMW, outer strength
+uniform vec2 walls; // secondary radius / RMW, outer strength
 uniform float innerWall;
 uniform sampler2D columns;
 uniform vec4 footprint;
@@ -124,22 +124,18 @@ void main(){
  float fineWater=0.,lowWater=0.;
  vec2 location=vec2(fract(uv.x),uv.y);
  vec4 ambient=texture(field,location),motion=texture(wind,location);
- float q=r/rm,band=0.;
+ float q=r/rm;
  // Opposite samples cancel uniform steering. Restore only the missing
  // tangential velocity, never a second inflow on top of resolved convergence.
  float secondary=0.;
- if(walls.w>0. && walls.z>0.){float b=(q-walls.z)/(.32*walls.z);secondary=walls.w*exp(-b*b);}
+ if(walls.y>0. && walls.x>0.){float b=(q-walls.x)/(.32*walls.x);secondary=walls.y*exp(-b*b);}
  float primary=min(q,pow(max(1.,q),-.65))*(.65+.35*innerWall);
  float v=state.x*max(primary,.9*secondary)*taper;
  vec2 pair=.5*(motion.xy-texture(wind,2.*host.xy-uv).xy);
  float deficit=clamp(v-dot(pair,dn),0.,v);
  vec2 vel=dn*deficit*(1.-smoothstep(.6*rm,max(2.*rm,120.),r));
- if(walls.x>.01 && q>.38 && q<2.7){
-   float a=walls.y-state.y*4.4*log(q);
-   band=walls.x*smoothstep(.38,.72,q)*(1.-smoothstep(1.75,2.7,q))*dot(unit,vec2(cos(a),sin(a)));
- }
  float z=(q-1.)/1.35;
- float profile=exp(-z*z)*innerWall*(1.+.88*band)+.55*max(0.,band);
+ float profile=exp(-z*z)*innerWall;
  // Spin is not condensation. Confine unresolved ascent to cloudy,
  // convecting sectors rather than prescribing an axisymmetric white core.
  float support=smoothstep(.015,.32,ambient.r)*(.34+.66*ambient.g/(ambient.g+.045));
@@ -169,12 +165,17 @@ void main(){
      // Scale to the parent liquid budget; retain full detail in a vented eye.
      float localShare=min(1.,max(0.,ambient.r-motion.w)/max(.02,mean));
      fineWater=(column.x-mean)*(.52+.32*cellular)*mix(localShare,1.,opened)*(1.-smoothstep(.60,1.,edge))*taper;
-     // Excess condensate supplies a positive detrainment rate. A dry nest
-     // cannot replace an overlying deck, even if its entire interior is dry.
-     ascent+=max(0.,column.x-ambient.r)*mix(.075*plume,.32,opened)*(1.-smoothstep(.65,1.,edge))*taper;
+     // Parent already received the nest's latent heat. Convert only a
+     // fraction of excess liquid above its local footprint back to a
+     // sub-pixel plume. Never count the whole parent/nest mismatch as rain.
+     ascent+=max(0.,column.x-mean)*.09*cellular*(1.-smoothstep(.65,1.,edge))*taper;
    }
  }
- float drying=state.w*(1.-.7*max(0.,band))*1.15*exp(-pow(r/max(5.,rm*.80),2.));
+ // The velocity-based closure is unresolved ascent, not a new supply
+ // of moisture. Bound it by the actual condensation rate in the cell.
+ float available=.29*max(0.,ambient.g);
+ ascent*=available/(available+ascent+.00001);
+ float drying=state.w*1.15*exp(-pow(r/max(5.,rm*.80),2.));
  outp=deviations==1?vec4(fineWater,lowWater,0.,1.):vec4(vel,ascent,drying);
 }`;
 const display=head+`
@@ -182,6 +183,7 @@ uniform int product;
 uniform vec3 solar; // subsolar longitude, sin(declination), cos(declination)
 uniform sampler2D deviationsMap;
 ${cloudShadowGLSL}
+${scanLightGLSL}
 ${cloudThermodynamicsGLSL}
 float rad(float t){return 1./(exp(1396.87/(t+273.15))-1.);}
 void main(){
@@ -191,7 +193,7 @@ void main(){
  float w=s.x,c=max(s.y,0.),a=1.-exp(-2.6*w);
  float merc=worldTop+p.y*worldSpan;
  float sl=-tanh(merc),cs=1./cosh(merc);
- vec3 sun=${studioLightGLSL};
+ vec3 sun=scanLight(sl,cs,solar.yz);
  float day=1.;
  if(product==4){
    float ha=(p.x-.5)*6.28318530718-solar.x,cosH=cos(ha)*solar.z;
@@ -209,10 +211,9 @@ void main(){
  if(product==1){level=act*e;a=e*(.35+.65*act);}
  else{
    float trop=17.-6.*abs(tanh(worldTop+p.y*worldSpan));
-   float top=cloudTopTemperature(w,act,trop,b.b,b.a);
    float low=max(0.,texture(deviationsMap,p).g),le=1.-exp(-2.8*low);
    float lowTop=b.a-6.2*(.45+.95*low/(low+.08));
-   float mixed=mix(mix(rad(b.a),rad(lowTop),le),rad(top),e);
+   float mixed=layeredRadiance(w,texture(wind,p).a,act,trop,b.b,b.a,mix(rad(b.a),rad(lowTop),le));
    e=1.-(1.-e)*(1.-le);
    float tb=1396.87/log(1.+1./mixed)-273.15;
    if(product==4){
@@ -325,7 +326,7 @@ export class WorldCloudObserver {
      }else g.uniform4f(v.footprint,0,0,0,0);
      g.uniform4f(v.host,x,y,r,rm);g.uniform4f(v.state,s.wind*3.6,Math.sign(s.lat)||1,s.organization||0,s.eye||0);
      const c=s.eyewallCycle;
-     g.uniform4f(v.walls,s.eyeBand||0,s.rotation||0,(c?.radius||0)/rm,c?.strength||0);
+     g.uniform2f(v.walls,(c?.radius||0)/rm,c?.strength||0);
      g.uniform1f(v.innerWall,c?.inner??1);
      for(const shift of [0,...(x<rx?[1]:x>1-rx?[-1]:[])]){
        // The full-screen triangle would extend beyond a subrect; contributions
@@ -353,6 +354,8 @@ export class WorldCloudObserver {
    const g=this.gl,u=this.use(2);g.bindFramebuffer(g.FRAMEBUFFER,null);g.viewport(0,0,this.width,this.height);
    this.texture(0,this.field);this.texture(2,this.a.texture);this.texture(9,this.deviations.texture);
    this.texture(5,this.palette); // texSubImage2D below writes to the active unit.
+   const sun=solarPosition(this.time,this.seasonDay);
+   g.uniform3f(u.solar,sun.lon,sun.sinDecl,sun.cosDecl);
    return u;
  }
  image(layer){
@@ -361,10 +364,7 @@ export class WorldCloudObserver {
      g.uniform1i(u.product,5);this.draw();
      return this.canvas.transferToImageBitmap();
    }
-   if(layer==='day-night'){
-     const sun=solarPosition(this.time,this.seasonDay);
-     g.uniform3f(u.solar,sun.lon,sun.sinDecl,sun.cosDecl);
-   }else if(layer!=='cloud'&&this.paletteLayer!==layer){
+   if(layer!=='day-night'&&layer!=='cloud'&&this.paletteLayer!==layer){
      const rgba=enhancementTexture(layer);
      g.texSubImage2D(g.TEXTURE_2D,0,0,0,1024,1,g.RGBA,g.UNSIGNED_BYTE,rgba);this.paletteLayer=layer;
    }

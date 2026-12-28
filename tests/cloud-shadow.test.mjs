@@ -47,6 +47,17 @@ test('shadow wraps across the date line, no north/south wrapping',()=>{
     const i=y*f.width+x;f.water[i]=2;f.convection[i]=.5;
   }
   const p=visiblePixels(f,false,{});
-  assert.ok(p[at(f,0)+3]>30 && p[at(f,1)+3]>15);
+  // Compare with the very same cloud shifted to the middle of the frame.
+  // Extinction changes with sample geometry; crossing 180° may not change it.
+  for(const channel of [f.water,f.convection]){
+    for(let y=0;y<f.height;y++){
+      const row=channel.subarray(y*f.width,(y+1)*f.width);
+      const left=row.slice(0,48);row.copyWithin(0,48);row.set(left,48);
+    }
+  }
+  const ref=visiblePixels(f,false,{});
+  for(let x=0;x<8;x++)assert.equal(p[at(f,x)+3],ref[at(f,x+48)+3]);
+  assert.ok(p[at(f,0)+3]>0 && p[at(f,1)+3]>0);
+  assert.equal(p[at(f,7)+3],0);
   assert.equal(p[at(f,0,0)+3],0);
 });

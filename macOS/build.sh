@@ -3,8 +3,17 @@ set -euo pipefail
 cd "${0:A:h}"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 app="$work/Circling.app"
+registry=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+cleanup() {
+  # Launching the self-test can register a disposable app with Spotlight.
+  if [[ -x "$registry" && -d "$app" && "$tested" == yes ]]; then
+    "$registry" -u "$app" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$work"
+}
+tested=no
+trap cleanup EXIT
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res/Web" "$work/Circling.iconset"
 for arch in arm64 x86_64; do
@@ -22,15 +31,19 @@ iconutil -c icns "$work/Circling.iconset" -o "$res/Circling.icns"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 if [[ "${1:-}" == "--test" ]]; then
+  tested=yes
   "$app/Contents/MacOS/Circling" --self-test
 fi
 archive=Circling-macOS-Universal.zip
 ditto -c -k --norsrc --keepParent "$app" "$work/$archive"
 unzip -tq "$work/$archive"
-mkdir -p build
-if [[ -d build/Circling.app ]]; then
-  mv build/Circling.app "$work/previous.app"
+# Stage a separate bundle while an older app is open; its asset server
+# keeps reading the original resource directory until the app exits.
+out="${CIRCLING_BUILD_DIR:-build}"
+mkdir -p "$out"
+if [[ -d "$out/Circling.app" ]]; then
+  mv "$out/Circling.app" "$work/previous.app"
 fi
-ditto "$app" build/Circling.app
-codesign --verify --strict build/Circling.app
-mv "$work/$archive" "build/$archive"
+ditto "$app" "$out/Circling.app"
+codesign --verify --strict "$out/Circling.app"
+mv "$work/$archive" "$out/$archive"

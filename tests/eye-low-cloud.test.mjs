@@ -19,7 +19,9 @@ const sum=v=>v.reduce((a,b)=>a+b,0);
 function run(f,s=[storm],hours=12){for(let t=0;t<hours;t+=.25){f.time+=.25;advanceEyeLowCloud(f,s,.25);}return f;}
 
 test('moist eyes develop patchy thin low clouds without adding deep convection or erasing the warm core',()=>{
- const f=fixture(),deep=f.water.slice();run(f);
+ // Test an inner core sized to the 4° window, not a 340 km wide
+ // saturated inversion filling nearly the entire diagnostic domain.
+ const f=fixture(70),deep=f.water.slice();run(f,[{...storm,coreRadius:50}]);
  const occupied=f.eyeWater.filter(v=>v>.005).length;
  assert.ok(occupied>10&&occupied<f.n*.4,'not a uniformly filled eye: '+occupied);
  assert.ok(f.eyeWater.every(v=>Number.isFinite(v)&&v>=0&&v<=.24));

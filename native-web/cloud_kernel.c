@@ -7,7 +7,9 @@ __attribute__((import_module("math"), import_name("exp"))) double exp(double);
 #define OUT(k,i,v) (((float *)(unsigned long)a[k])[i]=(float)(v))
 enum { Q,C,T,P,U,V,LAND,SEA,SOILT,SOILQ,INFLOW,CORE,LIFT,SINK,DRYMIX,DRYQ,CONV,
  UUP,VUP,SST,THERMH,ACTLIFT,FRONT,ACTSECTOR,AMBILIFT,AMBIT,SATSURF,TARGETQ,
- TRANSPORT,KMX,KMY,Q1,C1,T1,P1,CONV1,SOILT1,SOILQ1 };
+ TRANSPORT,KMX,KMY,Q1,C1,T1,P1,CONV1,SOILT1,SOILQ1,ARCS };
+// Nest-only rotation corrections in km, shared with the reference solver.
+#define ARC(k) (periodic?0.:F(ARCS,4*i+(k)))
 static double min(double a,double b){return a<b?a:b;}
 static double max(double a,double b){return a>b?a:b;}
 static double clamp(double v,double a,double b){return max(a,min(b,v));}
@@ -37,8 +39,8 @@ void predict(unsigned w,unsigned h,int periodic,double dt,unsigned *a,unsigned b
   // channels store donor limits until their own cell is consumed below.
   for(unsigned y=begin;y<end;y++)for(unsigned x=0;x<w;x++){
     unsigned i=y*w+x;
-    double bx=cloud_x(x-(F(U,i)+F(UUP,i))*dt/F(KMX,y),w,periodic);
-    double by=clamp(y+(F(V,i)+F(VUP,i))*dt/F(KMY,y),0,h-1.001);
+    double bx=cloud_x(x-((F(U,i)+F(UUP,i))*dt-ARC(0))/F(KMX,y),w,periodic);
+    double by=clamp(y+((F(V,i)+F(VUP,i))*dt-ARC(1))/F(KMY,y),0,h-1.001);
     unsigned ix=(unsigned)bx,iy=(unsigned)by,j=iy*w+ix,jr=ix==w-1?iy*w:j+1;
     double ax=bx-ix,ay=by-iy, p=F(C,j),q=F(C,jr),r=F(C,j+w),s=F(C,jr+w);
     OUT(TRANSPORT,i,(p*(1-ax)+q*ax)*(1-ay)+(r*(1-ax)+s*ax)*ay);
@@ -59,9 +61,9 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
     for(unsigned x=0;x<w;x++) {
       const unsigned i=y*w+x,left=x?i-1:(periodic?i+w-1:i),right=x+1<w?i+1:(periodic?i-w+1:i);
       const unsigned above=aboveRow+x,below=belowRow+x;
-      const double rawX=x-F(U,i)*dt/kmx;
+      const double rawX=x-(F(U,i)*dt-ARC(0))/kmx;
       const double bx=periodic?(rawX<0||rawX>=w?rawX-__builtin_floor(rawX/w)*w:rawX):clamp(rawX,0,w-1.001);
-      const double by=clamp(y+F(V,i)*dt/kmy,0,h-1.001);
+      const double by=clamp(y+(F(V,i)*dt-ARC(1))/kmy,0,h-1.001);
       const unsigned ix=(unsigned)__builtin_floor(bx),iy=(unsigned)__builtin_floor(by),j=iy*w+ix;
       const double ax=bx-ix,ay=by-iy,aa=(1-ax)*(1-ay),ab=ax*(1-ay),ba=(1-ax)*ay,bb=ax*ay;
       const unsigned jr=ix==w-1?iy*w:j+1;
@@ -70,8 +72,8 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
       double cold=F(P,j)*aa+F(P,jr)*ab+F(P,j+w)*ba+F(P,jr+w)*bb;
       double c;
       if(transported>=2){
-        double xx=cloud_x(x+(F(U,i)+F(UUP,i))*dt/kmx,w,periodic);
-        double yy=clamp(y-(F(V,i)+F(VUP,i))*dt/kmy,0,h-1.001);
+        double xx=cloud_x(x+((F(U,i)+F(UUP,i))*dt+ARC(2))/kmx,w,periodic);
+        double yy=clamp(y-((F(V,i)+F(VUP,i))*dt+ARC(3))/kmy,0,h-1.001);
         unsigned cx=(unsigned)xx,cy=(unsigned)yy, k=cy*w+cx,r=cx==w-1?cy*w:k+1;
         double a0=xx-cx,b0=yy-cy;
         double reverse=(F(TRANSPORT,k)*(1-a0)+F(TRANSPORT,r)*a0)*(1-b0)
@@ -133,7 +135,7 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
         OUT(SOILQ1,i,F(SOILQ,i)); OUT(SOILT1,i,F(SOILT,i));
       }
       cold+=rain*.8+evaporated*.5-cold*coldRate;
-      OUT(Q1,i,clamp(q,0,40));OUT(C1,i,clamp(c,0,8));OUT(T1,i,clamp(t,-25,40));OUT(P1,i,clamp(cold,0,8));
+      OUT(Q1,i,clamp(q,0,40));OUT(C1,i,clamp(c,0,8));OUT(T1,i,t);OUT(P1,i,clamp(cold,0,8));
     }
   }
 }

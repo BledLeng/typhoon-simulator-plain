@@ -4,6 +4,7 @@ import { MoistAtmosphere } from '../dist/cloud-field.js';
 import { CloudDetails } from '../dist/cloud-detail.js';
 import { Simulation, environment } from '../dist/simulation.js';
 import { brightnessTemperature, cloudDiagnostic, isCloudProduct } from '../dist/cloud-products.js';
+import {layeredRadiance} from '../dist/cloud-thermodynamics.js';
 import {scaleColor, scaleRGBA} from '../dist/satellite-scales.js';
 import {OTT_CHART, ottChartPixels} from '../dist/ott-chart.js';
 
@@ -71,7 +72,11 @@ test('cold-cloud opacity is applied to actual brightness and emissivity, not bar
   for (const activity of [0,.04,.1,.22,.5,1]) {
     field.convection.fill(activity);
     const d=cloudDiagnostic(field,i,trop);
-    const expected=scaleRGBA('infrared',brightnessTemperature(d.surface,d.top,d.emissivity));
+    // Independent Planck conversion around the new split liquid/ice column.
+    const C=14387.76877/10.3, rad=t=>1/Math.expm1(C/(273.15+t));
+    const energy=layeredRadiance(field.water[i],field.anvilIce?.[i]||0,d.activity,
+      trop,field.temperature[i],d.surface,rad(d.surface),rad);
+    const expected=scaleRGBA('infrared',C/Math.log1p(1/energy)-273.15);
     expected[3]=Math.round(expected[3]*d.emissivity);
     assert.ok(field.pixels('infrared').slice(4*i,4*i+4).every((v,k)=>Math.abs(v-expected[k])<=1));
   }

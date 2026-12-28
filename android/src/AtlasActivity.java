@@ -38,7 +38,7 @@ public final class AtlasActivity extends Activity {
         super.onCreate(state);
         getWindow().setDecorFitsSystemWindows(false);
         root = new FrameLayout(this);
-        root.setBackgroundColor(0xff050c16);
+        root.setBackgroundColor(0xff020610);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             // Keep Chromium full-size behind the IME. Only the active sheet needs its height.
@@ -86,7 +86,7 @@ public final class AtlasActivity extends Activity {
     }
     private WebView createSurface() {
         WebView view = new WebView(this);
-        view.setBackgroundColor(0xff050c16);
+        view.setBackgroundColor(0xff020610);
         view.setOverScrollMode(View.OVER_SCROLL_NEVER);
         view.setVerticalScrollBarEnabled(false);
         view.setHorizontalScrollBarEnabled(false);

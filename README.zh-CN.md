@@ -8,7 +8,7 @@
 
 Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，也可以在海面放下一个扰动，试着改变它的路径。**这里的风暴、卫星图和降水都是模拟结果，不是实况或天气预报。**
 
-**[1.0.9 更新说明](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.9)** · [两分钟 4K 演示](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.9/Circling-1.0.9-4K.mp4) · [01E Jicama 跨越 180° 经线 · 25 秒](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.9/Circling-01E-Jicama-1080p.mp4)
+**[1.0.17 更新说明](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.17)** · [4K 演示 · 2 分 18 秒](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.17/Circling-1.0.17-4K.mp4) · [1080p 视频](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.17/Circling-1.0.17-1080p.mp4)
 
 ## 下载
 
@@ -19,6 +19,18 @@ Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，�
 | Android 11 及以上 | [ARM64 安装包](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/Circling-Android-arm64.apk) | 本地签名测试版。内置独立 Chromium，离线运行，不依赖系统 WebView。内核随 APK 更新。 |
 
 [更新说明与校验值](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest) · [源码许可](LICENSE) · [数据来源](dist/data/README.md)
+
+## 这次，什么时候升格由你决定
+
+在**设置 → 分栏视图**中打开侧栏，气旋列表和图层会留在地图旁。拖动分隔线可以改宽度，重启后沿用上次选择。窄屏会自动换成横向滑动的气旋列表。
+
+[![分栏查看 Haixing 和地图图层](docs/views/zh-split.jpg)](docs/views/zh-split.jpg)
+
+打开**气象厅模式**，也可以勾选「发现新气旋时暂停」。点选一个系统，进入「定级」，从所在洋区的名单挑名字或暂不命名，选择等级，发布第一份通报。之后点「复核」就能升降级。通报保存在这一局里，不会改写模拟风速和气压，读档时也会恢复。
+
+[![相隔 24 个模拟小时的两份气象厅通报](docs/views/zh-agency.jpg)](docs/views/zh-agency.jpg)
+
+演示开头是同一场 107 kt 的台风。24 个模拟小时后，原环境里它增强到 **123 kt**，加了一次强风切变的那一局只剩 **44 kt**。之后还有北大西洋的眼墙融合，以及两场台风靠近后又分开的过程。[分镜、试验条件和局限](docs/1.0.17.md#中文)。
 
 ## 同一场台风，四种看法
 
@@ -37,7 +49,7 @@ Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，�
 
 [![新版首页：地球入口、存档、添加和管理插件](docs/views/zh-home.jpg)](docs/views/zh-home.jpg)
 
-- **进入地图**：点地球展开地图，点返回箭头收回。地球显示这一局的云层。语言和数据许可在首页左上角的气旋图标里。
+- **进入地图**：点地球展开地图，点返回箭头收回。地球显示这一局的云层。语言和「关于 Circling」都在设置里。
 - **生成**：卫星云图上，电脑单击空白海面，触屏长按。选择扰动并设定半径，展开「生成选项」确认。初始环流半径可在 70–800 km 间随机，也可手动指定 70–2600 km。滚轮、双指捏合或双击缩放。
 - **查看与干预**：点击风暴只会打开上方信息栏，点名称展开详情。点「干预路径」或按 Shift 改变方向，Esc 解除。移速仍由环境决定。
 - **时间**：点时间暂停或继续，点日期展开时间轴。拖动滑块预约暂停，不会倒放。点 × 取消。可选 1、3、6、12、24 h/s，时钟旁另有实际速度。

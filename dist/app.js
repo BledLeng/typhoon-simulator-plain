@@ -1,15 +1,19 @@
 import * as studio from './studio.js';
+import {workspace} from './workspace.js';
+import {prefs} from './preferences.js';
 import {bezier} from './interaction.js';
 const flyEase=bezier(.32,.06,.16,1);
 import {android,connectDevice} from './device.js';
 import {coastTarget,dragVelocity} from './map-math.js';
 import {initLanguage,t,say} from './i18n.js';
 import {samplePrecipitation} from './precipitation.js';
+import {WindTrails} from './wind-view.js';
+import {sampleWind,windBearing} from './wind-field.js';
 import { REGION, clamp, project, unproject, fitRegion, worldAt, zoomAt, constrainView, traceLandRing } from './map-math.js';
 import { WeatherSandbox } from './weather.js?v=cold-towers-52';
 import { Terrain } from './terrain.js';
 import { TerrainRaster } from './terrain-raster.js?v=rainbands-50';
-import { INFRARED_MAP, EXPORT_COAST } from './map-cartography.js';
+import { INFRARED_MAP, SATELLITE_MAP, EXPORT_COAST } from './map-cartography.js';
 import { reliefAtlas } from './relief.js';
 const WATER_MAP = {sea:'#102f50',land:'#365547',relief:true,oceanTint:'#092846ce'};
 const RAIN_MAP = {sea:'#213353',land:'#4b755b',relief:true,oceanTint:'#243151bf'};
@@ -18,6 +22,7 @@ const ATLAS_COAST = {coast:'rgba(174,230,222,.55)'};
 import { LandIndex } from './land-index.js';
 
 const canvas = document.querySelector('#map');
+const windTrails=new WindTrails(document.querySelector('#wind-trails'));
 const context = canvas.getContext('2d', { alpha: false });
 const status = document.querySelector('#status');
 const retry = document.querySelector('#retry');
@@ -48,6 +53,7 @@ let lastScale, zoomTimer;
 let gesture = null;
 let velocity=null;
 let weather = null;
+let mapHandoff;
 let tapCandidate = null;
 let pendingTap=null, holdTimer=0;
 let dismissPointer=null;
@@ -118,12 +124,20 @@ function draw(time) {
     weather.clouds.view = { west: nw.longitude, east: se.longitude, north: nw.latitude, south: se.latitude };
   }
   weather?.update(time);
-  if(weather)studio.refreshGlobe();
+  if(weather){studio.refreshGlobe();weather.editor.events.move()}
+  windTrails.draw(time,prefs.particles&&weather?.clouds.layer==='wind'?weather.clouds.wind:null,camera,width,height,
+    !!weather?.running&&!document.hidden&&!reducedMotion.matches&&!studio.blocked());
   if(probePointer)showLayerProbe();
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   const currentTerrainKey = [width, height, ratio, camera.x, camera.y, camera.scale, loaded].join(':');
   const weatherKey = weather ? `${weather.clouds.frameCount}:${weather.sim.selectedId}:${weather.sim.heading}:${weather.clouds.showWindRings}:${weather.clouds.hideInfo}` : '';
-  const currentPaintKey = `${currentTerrainKey}:${weatherKey}`;
+  // The picker is drawn on the map even when the simulation is
+  // paused. Enter/leave and changes of the footprint are paint changes.
+  const events=weather?.editor.events;
+  const picking=events?.picking;
+  const footprint=picking ? events.type+':'+events.$('#event-radius').value :
+    events?.editor.isOpen&&!events.page.hidden?'events':'';
+  const currentPaintKey = `${currentTerrainKey}:${weatherKey}:${weather?.sim.env.revision}:${weather?.sim.advisoryRevision}:${footprint}`;
   if (paintedKey === currentPaintKey) {
     if (animation || weather?.running || weather?.clouds.presentation.active) requestDraw();
     return;
@@ -132,7 +146,9 @@ function draw(time) {
   const renderStarted = performance.now();
   if(canvas.dataset.view!==currentTerrainKey)canvas.dataset.view=currentTerrainKey;
   const layer = weather?.clouds.lastLayer ?? weather?.clouds.layer;
-  const palette = layer==='precipitation'?RAIN_MAP:layer?.startsWith('ir-') || layer === 'infrared' ? INFRARED_MAP : WATER_MAP;
+  const palette = layer==='precipitation'?RAIN_MAP
+    : layer?.startsWith('ir-') || layer === 'infrared' ? INFRARED_MAP
+    : layer==='cloud'||layer==='day-night' ? SATELLITE_MAP : WATER_MAP;
   const snow = layer==='snow' ? weather?.clouds.presentation.current
     : ['cloud','day-night','precipitation'].includes(layer) ? weather?.clouds.snowCanvas : null;
   if(lastScale!==undefined&&lastScale!==camera.scale){
@@ -151,6 +167,13 @@ function draw(time) {
   if (zoomIn.disabled !== atMaximum) zoomIn.disabled = atMaximum;
   canvas.dataset.mapRenderMs = String(performance.now() - renderStarted);
   canvas.dataset.terrainBuilds = String(terrain.builds);
+  if(mapHandoff){
+    // A decoded coastline is not a rendered map. Hand off only after the
+    // frame we will actually sample during the unroll has been drawn.
+    const handoff=mapHandoff;
+    mapHandoff=null;
+    handoff();
+  }
   if (animation || weather?.running || weather?.clouds.presentation.active) requestDraw();
 }
 
@@ -228,14 +251,14 @@ function cancelGesture() {
 }
 
 const scalarLabels={
-  sst:['海表温度','Sea temperature','°C'],ohc:['海洋热含量','Ocean heat content','kJ/cm²'],
+  sst:['海表与冰面温度','Sea & ice temperature','°C'],ohc:['海洋热含量','Ocean heat content','kJ/cm²'],
   cooling:['冷尾迹降温','Wake cooling','°C'],temperature:['气温','Air temperature','°C'],
   humidity:['相对湿度','Relative humidity','%'],shear:['垂直风切变','Wind shear','m/s'],
   pressure:['气压','Pressure','hPa']
 };
 function probeMap(){
   const clouds=weather?.clouds;
-  return clouds?.rain??clouds?.winter??clouds?.scalar;
+  return clouds?.wind??clouds?.rain??clouds?.winter??clouds?.scalar;
 }
 const layerProbe=document.querySelector('#rain-probe');
 let probePointer=null;
@@ -244,6 +267,13 @@ function clearLayerProbe(){
 }
 function probeText(map,layer,p){
   const u=.5+p.x/(2*Math.PI),v=(p.y-map.top)/map.span;
+  if(layer==='wind'){
+    const [east,north]=sampleWind(map,u,v),speed=Math.hypot(east,north);
+    const bearing=windBearing(east,north),dir=Math.round(bearing/45)%8;
+    const compass=say(['北','东北','东','东南','南','西南','西','西北'][dir]+'风',
+      ['N','NE','E','SE','S','SW','W','NW'][dir]+' wind');
+    return (speed<.5?say('静风','Calm'):compass+' · '+bearing+'°')+'\n'+speed.toFixed(1)+' km/h';
+  }
   if(scalarLabels[layer]){
     const [zh,en,unit]=scalarLabels[layer];
     if(['sst','ohc','cooling'].includes(layer)){
@@ -261,6 +291,7 @@ function probeText(map,layer,p){
   if(layer!=='precipitation'){
     const x=Math.floor((u-Math.floor(u))*map.width),y=clamp(Math.floor(v*map.height),0,map.height-1);
     const packed=map.data[y*map.width+x],value=(packed&32767)/10;
+    if(layer==='sea-ice')return (packed&32768)?say('陆地','Land'):say('海冰密集度','Sea ice')+'\n'+value.toFixed(1)+'%';
     if(layer==='outbreak')return (value>=10?say('寒潮降温','Cold wave'):say('冷空气降温','Cold air cooling'))+'\n'+value.toFixed(1)+' °C';
     const point=unproject(p.x,p.y);
     if(!weather.sim.isLand(point.longitude,point.latitude))return say('海面','Ocean');
@@ -274,7 +305,7 @@ function probeText(map,layer,p){
 }
 function showLayerProbe(){
   const clouds=weather?.clouds,map=probeMap();
-  if(!map||clouds.layer!==clouds.lastLayer||clouds.hideInfo||studio.blocked()||weather.sim.selectedId!==null){
+  if(!map||clouds.layer!==clouds.lastLayer||clouds.hideInfo||weather?.editor.events.picking||studio.blocked()||weather.sim.selectedId!==null){
     clearLayerProbe();return;
   }
   const {x,y}=probePointer;
@@ -298,7 +329,7 @@ canvas.addEventListener('pointerdown', event => {
     if(touch){
       tapCandidate.second=second;
       tapCandidate.dismiss=dismissPointer===event.pointerId;
-      if(!second&&!tapCandidate.dismiss)holdTimer=setTimeout(()=>{
+      if(!second&&!tapCandidate.dismiss&&!weather?.editor.events.picking)holdTimer=setTimeout(()=>{
         if(tapCandidate?.id!==event.pointerId || pointers.size!==1 || studio.blocked())return;
         tapCandidate.held=true;
         android?.feedback?.(true);
@@ -356,7 +387,7 @@ function endGesture(event) {
   if (event.type === 'pointerup' && tap?.id === event.pointerId) {
     const p = point(event);
     if (!tap.held && !tap.dismiss && Math.hypot(p.x - tap.x, p.y - tap.y) <= tap.slop) {
-      if(event.pointerType!=='touch')weather?.tap(p);
+      if(event.pointerType!=='touch'||weather?.editor.events.picking)weather?.tap(p);
       else if(tap.second)changeZoom(2,p.x,p.y,true);
       else weather?.tap(p,position=>{
         // Only a hold may create on touch. A second tap zooms, and
@@ -420,11 +451,13 @@ async function loadLand() {
     const landIndex = new LandIndex(data);
     landPath = path; coastPath = coast; loaded = true; status.hidden = true;
     if (!weather) weather = new WeatherSandbox({
-      canvas, studio, screenPoint, invalidate: requestDraw, labels,
+      canvas, studio, workspace, screenPoint, invalidate: requestDraw, labels,
       fly(lon,lat,span) {
         const p = project(lon,lat);
         p.x += Math.round((camera.x-p.x)/(Math.PI*2))*Math.PI*2;
-        animateTo({...p, scale:Math.min(width,height)*180/(span*Math.PI)});
+        const offset=workspace.centerOffset();
+        const scale=Math.min(width-2*offset,height)*180/(span*Math.PI);
+        animateTo({...p,x:p.x-offset/scale,scale});
       },
       elevation: (lon, lat) => elevation.elevation(lon, lat),
       locate: p => { const w = worldAt(camera, width, height, p.x, p.y); return unproject(w.x, w.y); },
@@ -442,12 +475,13 @@ async function loadLand() {
       follow: (lon, lat, dt) => {
         animation = null;
         const p = project(lon, lat), amount = 1 - Math.exp(-dt / .22);
+        p.x-=workspace.centerOffset()/camera.scale;
         p.x += Math.round((camera.x - p.x) / (Math.PI * 2)) * Math.PI * 2;
         camera.x += (p.x - camera.x) * amount; camera.y += (p.y - camera.y) * amount;
         constrainCamera();
       }
     });
-    studio.attachStudio(weather,landPath,coastPath,{
+    mapHandoff=studio.attachStudio(weather,landPath,coastPath,{
       camera:()=>camera,
       read:()=>({x:camera.x,y:camera.y,zoom:camera.scale/homeScale}),
       apply(view){
@@ -464,12 +498,14 @@ async function loadLand() {
     console.error(error);
     status.textContent = t('地图加载失败，请重试');
     retry.hidden = false;
+    document.querySelector('#launch-retry').hidden=false;
   }
 }
 initLanguage(() => {
   paintedKey = '';
   if (!loaded) status.textContent = t(retry.hidden ? '正在加载海岸线…' : '地图加载失败，请重试');
   weather?.refreshLanguage();
+  workspace.localize();
   requestDraw();
 });
 retry.addEventListener('click', loadLand);

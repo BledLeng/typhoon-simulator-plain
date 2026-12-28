@@ -1,7 +1,9 @@
 #!/bin/sh
-# Rebuild from the included C source and portable headers. No SDK checkout required.
 set -eu
 cd "$(dirname "$0")/.."
+flaq=${FLAQC:-../FlaqSDK/flaqc.py}
+python3 "$flaq" physics/marine.flaq --target js -o dist/marine.generated.js
+python3 "$flaq" physics/marine.flaq --target header -o physics/marine.generated.h
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 link() {

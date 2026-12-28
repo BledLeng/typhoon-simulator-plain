@@ -1,19 +1,15 @@
 import {heightAt} from './cold-surge.js';
+import {concentration,iceColor} from './sea-ice.js';
 import {rainRate, snowFraction} from './precipitation.js';
 
 const sat = v => Math.min(1,Math.max(0,v));
 const smooth = v => sat(v)**2*(3-2*sat(v));
 
-// The old land boundary inherited the SST floor (-1.8 C). A continental
-// seasonal cycle and an elevation correction replace that baseline, while
-// retaining the sampled synoptic anomalies. This is not an observed snow map.
-export function landAir(air,sst,lat,day,height) {
-  const n = Math.abs(lat), d=Math.max(0,n-12);
-  const summer = Math.cos((day-205)*2*Math.PI/365)*(lat<0?-1:1);
-  const borealSummer = lat>0 ? smooth((n-38)/24)*Math.max(0,summer)*13 : 0;
-  const continental = 28-.44*d-.0069*d*d + 14*smooth((n-12)/26)*summer + borealSummer;
-  const target = air + smooth((n-12)/15)*(continental-sst+1.5) - .0057*height;
-  return Math.max(-25,Math.min(40,target));
+// The reanalysis already includes continentality and mountain cooling.
+// Only correct the height difference between the sounding and local DEM.
+export function landAir(air,sst,lat,day,height,referenceHeight=0,solar=0) {
+  const lapse=.0057-.0012*smooth((-air-5)/25);
+  return air-lapse*(height-referenceHeight)+solar*4.6;
 }
 
 // Permanent ice is a separate boundary, never a fabricated precipitation
@@ -70,6 +66,7 @@ export function advanceSnow(f,dt) {
 
 export function coverBytes(f) {
   const cover=new Uint8Array(f.n);
+  if(f.seaIce)for(let i=0;i<f.n;i++)cover[i]=Math.round(255*concentration(f.seaIce[i]));
   for (const i of f.landCells)
     cover[i]=Math.max(f.iceSheet[i],Math.round(255*Math.sqrt(Math.min(1,f.snowpack[i]/22))));
   return cover;
@@ -92,9 +89,13 @@ export function winterColor(snow,v,ice=false){
 
 export function winterPixels(field,layer) {
   const pixels=new Uint8ClampedArray(field.n*4);
-  const snow=layer==='snow';
+  const snow=layer==='snow',sea=layer==='sea-ice';
   const values=snow?field.snowpack:field.envFields.outbreak;
   for(let i=0;i<field.n;i++){
+    if(sea){
+      if(field.seaIce[i]>0)pixels.set(iceColor(100*concentration(field.seaIce[i])),i*4);
+      continue;
+    }
     const ice=snow && field.iceSheet[i]>127;
     const v=values[i];
     if(!ice && v<.01) continue;
@@ -106,10 +107,10 @@ export function winterPixels(field,layer) {
 // Never detach a prognostic buffer. Transfer only the selected scalar in
 // tenths of a unit, with the high bit marking permanent land ice.
 export function winterProbe(f,layer) {
-  if(layer!=='outbreak' && layer!=='snow')return;
+  if(layer!=='outbreak' && layer!=='snow' && layer!=='sea-ice')return;
   const snow=layer==='snow',values=snow?f.snowpack:f.envFields.outbreak;
   const data=new Uint16Array(f.n);
-  for(let i=0;i<f.n;i++)data[i]=Math.min(32767,Math.round(values[i]*10))
+  for(let i=0;i<f.n;i++)data[i]=layer==='sea-ice'?(f.land[i]?32768:Math.round(1000*concentration(f.seaIce[i]))):Math.min(32767,Math.round(values[i]*10))
     |(snow && f.iceSheet[i]>127 ? 32768:0);
   return {width:f.width,height:f.height,top:f.top,span:f.bottom-f.top,data};
 }

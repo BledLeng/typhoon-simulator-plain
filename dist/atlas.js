@@ -8,6 +8,9 @@ import {historySearch} from './storm-history.js';
 
 const $ = selector => document.querySelector(selector);
 const places = [
+  ['漠河','Mohe',122.54,52.97], ['广州','Guangzhou',113.26,23.13], ['哈尔滨','Harbin',126.63,45.76],
+  ['白令海','Bering Sea',-175,60], ['巴伦支海','Barents Sea',35,76], ['哈德孙湾','Hudson Bay',-85,59],
+  ['南冰洋','Southern Ocean',70,-62], ['南极半岛','Antarctic Peninsula',-63,-67],
   ['马尼拉','Manila',120.98,14.6], ['东京','Tokyo',139.7,35.68], ['香港','Hong Kong',114.17,22.31],
   ['上海','Shanghai',121.47,31.23], ['台北','Taipei',121.56,25.04], ['胡志明市','Ho Chi Minh City',106.7,10.77],
   ['海口','Haikou',110.33,20.03], ['关岛','Guam',144.8,13.48], ['檀香山','Honolulu',-157.86,21.3],
@@ -169,15 +172,18 @@ export function bindAtlas(weather, labels, fly) {
       }
       hint.dataset.prefix=clear.dataset.prefix=say('定时暂停','Pause at');
       window.webkit?.messageHandlers?.circling?.postMessage(say('zh','en'));
-      query.placeholder = say('名称、编号、存档、地点或坐标','Storm, ID, save, place or coordinates');
-      query.setAttribute('aria-label',query.placeholder);
+      query.placeholder = say('搜索气旋或地点','Storm or place');
+      query.setAttribute('aria-label',say('搜索名称、编号、存档、地点或坐标','Search by storm, ID, save, place or coordinates'));
     },
     layer(id, name) {
       const quick = products.some(b=>b.dataset.product===id);
       for (const b of products) b.setAttribute('aria-pressed',String(b.dataset.product===id));
       $('#layer-toggle').classList.toggle('active',!quick);
       const short={'ir-ott':'OTT','ir-bd':'BD','ir-bw':say('黑白红外','IR B&W'),
-        'day-night':say('昼夜','Day/night'),infrared:say('冷云','Cold tops')}[id]||name;
+        'day-night':say('昼夜','Day/night'),infrared:say('冷云','Cold tops'),
+        'sea-ice':say('海冰','Sea ice'),outbreak:say('冷空气','Cold air'),snow:say('积雪','Snow'),
+        pressure:say('气压','Pressure'),temperature:say('气温','Air temp.'),humidity:say('湿度','Humidity'),
+        ohc:say('热含量','OHC'),cooling:say('冷尾迹','Wake')}[id]||name;
       $('#more-title').textContent = quick ? say('图层','Layers') : short;
       $('#current-layer').textContent = products.find(b=>b.dataset.product===id)?.title || short;
       $('#layer-toggle').title = name;

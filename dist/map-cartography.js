@@ -1,5 +1,8 @@
 // Map ink shared by the two web editions; from the regional export plate.
 export const WATER_MAP = Object.freeze({ sea: '#4c707f', land: '#555d58' });
+// A darker ocean for visible reflectance only. Preserve the bathymetric
+// relief on the live map; studio plates use the corresponding open sea.
+export const SATELLITE_MAP=Object.freeze({sea:'#20293e',land:'#365547',relief:true,oceanTint:'#20243ada'});
 export const INFRARED_MAP = Object.freeze({ sea: '#243038', land: '#555d58' });
 export const EXPORT_COAST = Object.freeze({ coast: '#e2c85a', underCoast: '#11191c' });
 export const GRID_INK = 'rgba(192, 219, 229, .35)';

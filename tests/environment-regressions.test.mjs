@@ -26,7 +26,7 @@ test('candidate IDs never leak into visible storm numbering', () => {
   a.wind=20; sim.trackExtrema(a); assert.equal(a.trackCode,'01W');
 });
 
-test('probability multiplier affects genesis without bypassing 24h organization or rotation', () => {
+test('probability multiplier affects genesis without bypassing 16h organization or rotation', () => {
   const results = [.25, 1, 4].map(multiplier => {
     const sim = new Simulation(42);
     sim.env = { ...sim.env, seaTemperature: 32, humidity: 98, shear: 0, ridgePressure: 1010, genesisMultiplier: multiplier };
@@ -34,7 +34,7 @@ test('probability multiplier affects genesis without bypassing 24h organization 
     for (let i = 0; i < 200; i++) { cloud.lon = 145; cloud.lat = 15; sim.advance(1); if (cloud.kind !== 'cloud') return sim.hours; }
     return Infinity;
   });
-  assert.ok(results[2] >= 24 && results[2] < results[1] && results[1] < results[0]);
+  assert.ok(results[2] >= 16 && results[2] < results[1] && results[1] < results[0]);
   const sim = new Simulation(42); const thresholds = [];
   for (let i = 0; i < 500; i++) { thresholds.push(sim.add('cloud', 145, 15).genesisThreshold); sim.systems.length = 0; }
   assert.ok(thresholds.some(t => t < 10), 'low multiplier is not an absolute prohibition');

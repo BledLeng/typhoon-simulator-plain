@@ -1,6 +1,21 @@
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+// Angular organization of the heat source matters most in a compact
+// intense vortex. Keep memory through individual convective bursts, motion
+// between nests and eyewall replacement; never set a fixed wind ceiling.
+export function wallVentilation(s,dt) {
+  if(s.kind!=='disturbance'||s.absorbedBy){s.wallSupport=null;return 0;}
+  const resolved=Number.isFinite(s.fieldClosure);
+  if(!resolved&&!Number.isFinite(s.wallSupport))return 0;
+  const prev=s.wallSupport??s.fieldClosure;
+  const target=resolved?s.fieldClosure:.75;
+  const tau=resolved?(target>prev?1.6:3.5):8;
+  s.wallSupport=prev+(target-prev)*(-Math.expm1(-dt/tau));
+  const gap=1-smooth(.40,.89,s.wallSupport);
+  return gap*smooth(44,77,s.wind)*(1-(s.transition||0));
+}
+
 /** Environmental readiness for faster intensification, not a random RI switch.
  * Timescales are educational tuning, not a fitted SHIPS-RII forecast model.
  * The thermal capacity and all existing adverse-environment gates remain active.

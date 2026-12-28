@@ -8,13 +8,14 @@ import {sampleInflow, coupleInflow} from './inflow.js';
 import { evolveBanding } from './eye-morphology.js?v=eye-42';
 import { monthlyClimate } from './basin-climate.js';
 import { moistureEnvelope } from './moisture-envelope.js';
-import { StormNames, namingBasin } from './storm-names.js';
+import { StormNames } from './storm-names.js';
+import { currentBulletin, identify } from './agency.js';
 import { StormIdentifiers, trackLabel } from './storm-identifiers.js';
 import { wrapLongitude, longitudeDelta, isMediterranean } from './geography.js';
 import { environmentEventEffects } from './environment-config.js?v=global-39';
-import { sampleCirculation, pacificMonsoon } from './circulation.js?v=monsoon-3';
+import { sampleCirculation, pacificMonsoon, tropicalWave } from './circulation.js?v=monsoon-3';
 import { steeringDepth, steeringFlow } from './steering.js?v=global-39';
-import { thermalWindCapacity, evolveIntensification } from './intensity.js';
+import { thermalWindCapacity, evolveIntensification, wallVentilation } from './intensity.js';
 import { tropicalPressureDeficit } from './pressure.js';
 import { flaq_eyeTarget, flaq_eyeTrend } from './eye.generated.js';
 import { subtropicalSupport, evolveSubtropicalTransition, circulationCoreRadius } from './cyclone-phase.js';
@@ -33,11 +34,34 @@ const terrainBearings = Array.from({length:TERRAIN_SECTORS}, (_, sector) => [-.3
 export const visibleSystem = s => s.kind !== 'cloud' && s.wind >= 7;
 export const isHighLatitudeSystem = s => s.kind === 'extratropical' || s.kind === 'anticyclone';
 export const systemName = s => s.kind === 'anticyclone' ? '反气旋' : s.kind === 'extratropical' ? '温带气旋'
+  : s.manualReview && s.kind !== 'cloud' ? currentBulletin(s)?.grade ?? '待定级'
   : s.kind === 'subtropical' ? regionalGrade(s).name
   : s.forcedLow && toKnots(s.wind) < 28 && !isMediterranean(s.lon, s.lat) ? '低压'
   : classification(s.wind, s.lon, s.lat, s.organization);
 export const coriolisParameter = lat => 2 * 7.2921159e-5 * Math.sin(lat * Math.PI / 180);
 export const systemLabel = s => s.stormName ? s.stormName + ' · ' + systemName(s) : systemName(s);
+// A rotating moist complex can persist across a short break in convection.
+// The three signals need not peak in the same half-hour field. No basin
+// quotas or RNG per update: reuse the seeded deviate, including old saves.
+export function incubate(s, dt, support, convection, shear, land, occupied, multiplier) {
+  const spin=smooth(.35e-6,4.5e-6,Math.sign(s.lat)*s.fieldVorticity);
+  const inflow=smooth(.08e-6,2.7e-6,s.fieldConvergence);
+  const relax=(x,target,hours)=>x==null?target:x+(target-x)*(-Math.expm1(-dt/hours));
+  s.waveSpin=relax(s.waveSpin,spin,6);
+  s.waveInflow=relax(s.waveInflow,inflow,5);
+  s.waveHeating=relax(s.waveHeating,convection,4);
+  const hostile=occupied||land||Math.abs(s.lat)<4||shear>=21||support<.09;
+  const active=!hostile && support>.22 && s.waveHeating>.33 && s.waveSpin>.19 && s.waveInflow>.13;
+  const tau=hostile?4:active?60:18;
+  const keep=Math.exp(-dt/tau), hours=active?tau*(1-keep):0;
+  const source=support*s.waveHeating*Math.sqrt(s.waveSpin*s.waveInflow);
+  s.favorableHours=s.favorableHours*keep+hours;
+  s.incubation=s.incubation*keep+hours*source*clamp(multiplier,.25,4);
+  const resistance=7+14*(-Math.expm1(-Math.max(0,s.genesisThreshold-2)/40));
+  return active && s.favorableHours>=16 && s.incubation>=resistance && s.organization>=.36 &&
+    spin>.08 && inflow>.04 && convection>.26;
+}
+
 export function random(seed) {
   const next = () => {
     seed = (seed | 0) + 0x6D2B79F5 | 0;
@@ -58,7 +82,7 @@ export function environment(seed) {
     phase: r() * Math.PI * 2, genesisMultiplier: 1,
     coldSurge: r(), mixedLayer: 45 + r() * 65, revision: 0, events: [],
     backgroundPressure: 1009 + r() * 8,
-    seasonDay: 240, upperCold: 1, ridgeMobility: 1, polarStrength: 1, polarDisplacement: 1,
+    seasonDay: 240, airOffset:0, upperCold: 1, ridgeMobility: 1, polarStrength: 1, polarDisplacement: 1,
   };
 }
 export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(env,hours)) {
@@ -72,7 +96,7 @@ export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(en
   const circulation = sampleCirculation(env, lon, lat, hours);
   const { ridgeLon, ridgeLat, high } = circulation;
   const troughLat = hemisphere * (9 + 4 * Math.sin(lon * .025 + phase) + env.enso);
-  const monsoonWind = clamp(env.monsoon + event.monsoon * 8, 0, 28);
+  const monsoonWind = clamp(env.monsoon, 0, 28);
   const westPacific = Math.exp(-((longitudeDelta(lon, 132 + env.enso * 6) / 30) ** 2));
   const indian = Math.exp(-((longitudeDelta(lon, 75) / 26) ** 2));
   const atlantic = Math.exp(-((longitudeDelta(lon, 320) / 40) ** 2));
@@ -83,10 +107,11 @@ export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(en
   const background = (1 - .8*southAtlantic) * Math.exp(-(((lat - troughLat) / 5) ** 2)) * (.25 + .65 * westPacific + .4 * indian + .3 * atlantic)
     * clamp(monsoonWind / 10, 0, 1.6) * (.65 + .35 * season);
   const flow = pacificMonsoon(env, lon, lat, hours, season, monsoonWind, high);
+  const eddy = tropicalWave(env,lon,lat,hours);
   const residual = flow ? background * flow.backgroundScale * (1 - flow.blend) : background;
-  const trough = residual + (flow ? flow.blend * flow.trough : 0);
-  const monsoonU = 10 * Math.tanh((troughLat - lat) / 4) * residual + (flow ? flow.blend * flow.u : 0);
-  const monsoonV = (troughLat - lat) * residual * .35 + (flow ? flow.blend * flow.v : 0);
+  const trough = residual + .85*(eddy?.convergence??0) + event.monsoon * .75 + (flow ? flow.blend * flow.trough : 0);
+  const monsoonU = (eddy?.u??0) + hemisphere * 10 * Math.tanh((troughLat - lat) / 4) * residual + (flow ? flow.blend * flow.u : 0);
+  const monsoonV = (eddy?.v??0) + (troughLat - lat) * residual * .35 + (flow ? flow.blend * flow.v : 0);
   const itczLat = hemisphere * (7 + 2 * Math.sin(lon * .03 + phase));
   const itcz = (1 - .9*southAtlantic) * Math.exp(-(((lat - itczLat) / 4) ** 2)) * (.35 + .65 * Math.exp(-((longitudeDelta(lon, 248) / 28) ** 2)));
   const pulse = coldAt(waves,lon,lat,hours);
@@ -96,11 +121,23 @@ export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(en
   const jetFront = Math.exp(-(((lat - frontLat) / 4) ** 2));
   const front = Math.max(jetFront, pulse.edge / 14);
   const mediterranean = isMediterranean(lon, lat);
-  const sst = normal.sst !== null ? clamp(normal.sst + (env.seaTemperature - 29)
-    + .55 * wave + env.enso * .35 * Math.sin((lon - 140) * DEG * 3), -1.8, 32)
-    : mediterranean ? clamp(21 + 5 * season + (env.seaTemperature - 29) + wave * .6, 10, 32)
-    : clamp(env.seaTemperature - .018 * Math.max(0, absLat - 12) ** 2
-      + season * smooth(5, 25, absLat) + .55 * wave + env.enso * .35 * Math.sin((lon - 140) * DEG * 3), -1.8, 32);
+  // Air temperature and open-water temperature have independent monthly
+  // baselines. A tropical control no longer warms the entire Arctic Ocean.
+  const tropics=1-smooth(18,43,absLat), offset=env.airOffset??0;
+  const seaShift=(env.seaTemperature-29)*tropics;
+  const oscillation=env.enso*.35*Math.sin((lon-140)*DEG*3)*tropics;
+  const iceNormal=normal.ice;
+  const waterBase=normal.sst ?? (mediterranean ? 21+5*season :
+    29-30*smooth(12,66,absLat)+season*smooth(10,35,absLat));
+  // A cold front cools the water much less than the overlying air.
+  // The subfreezing heat deficit feeds the ice budget in sea-ice.js.
+  const mixedTemp=waterBase+seaShift+offset*.42+oscillation+.55*wave*(1-iceNormal)
+    -.035*pulse.drop-.22*localCold;
+  const sst=Math.max(-1.85,mixedTemp);
+  const hourly=2*Math.PI*(hours+lon/15-15)/24;
+  const solar=Math.cos(hourly)*(.22+.78*Math.cos(lat*DEG));
+  const temperature=normal.air+offset+seaShift*.67+oscillation+wave*(.7+1.6*smooth(15,45,absLat))
+    +solar*.65-localCold*8-pulse.drop-front*1.25;
   const shear = clamp(normal.shear + (env.shear - 7)
     + 5 * Math.sin(lon * .17 - lat * .12 + phase) + env.enso * Math.sin(lon * .08) + cold * 14 + event.shear * 18, 1, 45);
   // Regional trade/westerly boundaries move with the synoptic environment;
@@ -108,9 +145,9 @@ export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(en
   const { tradeSpeed, jetLatitude, jetSpeed } = circulation;
   const u = -tradeSpeed * (1 - smooth(jetLatitude - 13, jetLatitude, absLat))
     + jetSpeed * smooth(jetLatitude - 6, jetLatitude + 12, absLat)
-    + circulation.u + monsoonU - localCold * 12 + pulse.u * 1.8;
+    + circulation.u + monsoonU + event.u - localCold * 12 + pulse.u * 1.8;
   const v = circulation.v + 1.5 * Math.sin(lon * .12 + phase)
-    + monsoonV + (itczLat - lat) * itcz * .25 - hemisphere * (localCold * 20 + pulse.drop * 2)
+    + monsoonV + (itczLat - lat) * itcz * .25 - hemisphere * localCold * 20 + pulse.v + event.v
     + (frontLat - lat) * jetFront;
   const upperU = -tradeSpeed * .55 * (1 - smooth(jetLatitude - 16, jetLatitude - 3, absLat))
     + jetSpeed * 1.65 * smooth(jetLatitude - 10, jetLatitude + 9, absLat) + circulation.upperU;
@@ -124,7 +161,7 @@ export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(en
   const moisture = moistureEnvelope(env.seed, lon, lat, hours, u, v);
   // Moist sectors feed the trough/front while adjacent subsiding air can
   // stay clear; do not impose the same diagonal humidity wave in every basin.
-  const humidity = clamp(env.humidity + 38 * (moisture - .5) - 15 * high
+  const humidity = clamp(env.humidity + (eddy?.moisture??0) + 38 * (moisture - .5) - 15 * high
     + (trough * 7 + itcz * 6 + front * 20) * (.30 + 1.35 * moisture)
     + (flow ? flow.blend * flow.moisture : 0) - localCold * 23 - pulse.drop * .85 + event.moist * 16, 25, 98);
   // Integral of a triangular T(z)-26 profile; rho*Cp/1e7 = 0.409 kJ/cm²/(K m).
@@ -136,7 +173,7 @@ export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(en
     u, v, deepU, deepV, ridgeLon, ridgeLat, high, enso: env.enso, ohc, depth26, trough, cold, itcz, front,
     upperCold: (env.upperCold ?? 1) * (front * 9 + cold * 7), mediterranean,
     outbreak: pulse.drop + event.cold * 8, polar: circulation.polar,
-    temperature: sst - 1.5 - localCold * 8 - pulse.drop - front * 2, shearAngle,
+    temperature, referenceHeight:normal.referenceHeight, iceNormal, mixedTemp, solar, shearAngle,
     shearX: shear*Math.cos(shearAngle), shearY: shear*Math.sin(shearAngle) };
 }
 export function displacement(a, b) {
@@ -145,7 +182,7 @@ export function displacement(a, b) {
   return { x: dlon * 111.2 * Math.cos((a.lat + b.lat) * .5 * DEG), y: (b.lat - a.lat) * 111.2 };
 }
 export const distance = (a, b) => { const d = displacement(a, b); return Math.hypot(d.x, d.y); };
-export const systemColor = s => isHighLatitudeSystem(s) ? '#207847' : regionalGrade(s)?.color || '#eaf9ff';
+export const systemColor = s => isHighLatitudeSystem(s) ? '#207847' : s.manualReview ? currentBulletin(s)?.color || '#c6d6e8' : regionalGrade(s)?.color || '#eaf9ff';
 
 export function evolveExtratropicalTransition(s, e, dt) {
   if (s.kind === 'extratropical') { s.transition = 1 - (1 - (s.transition ?? 1)) * Math.exp(-dt / 18); return false; }
@@ -291,6 +328,7 @@ export class Simulation {
   constructor(seed, isLand = () => false, elevation = () => 0) {
     this.seed = seed >>> 0; this.rng = random(this.seed); this.env = environment(this.seed);
     this.hours = 0; this.systems = []; this.nextId = 1; this.selectedId = null;
+    this.agencyMode = false; this.advisoryRevision = 0;
     this.identifiers = new StormIdentifiers(this.env.seasonDay);
     this.heading = null; this.isLand = isLand; this.pairs = new Map(); this.events = [];
     this.ocean = new Ocean(isLand); this.landfalls = []; this.landSamples = new Map();
@@ -335,11 +373,7 @@ export class Simulation {
   }
   trackExtrema(s) {
     if (s.kind === 'disturbance' || s.kind === 'subtropical') {
-      this.identifiers.update(s,this.systems,this.hours);
-      if (!s.stormName && toKnots(s.wind) + 1e-10 >= 34) {
-        s.namingBasin = namingBasin(s.lon, s.lat);
-        s.stormName = this.names.draw(s.namingBasin, new Set(this.systems.map(other => other.stormName)));
-      }
+      identify(this,s);
       // A cloud candidate may exist for days before cyclogenesis. Its nursery
       // age is not part of the ranked cyclone's lifetime.
       s.tropicalStartHour ??= this.hours;
@@ -357,6 +391,7 @@ export class Simulation {
     this.completed.push(Object.freeze({ id: s.id, displayNumber: s.displayNumber,
       trackCode:s.trackCode, lastInvestCode:s.lastInvestCode,
       stormName: s.stormName, namingBasin: s.namingBasin,
+      ...(s.bulletins?.length?{bulletins:s.bulletins.slice()}:{}),
       name: s.peakKind === 'subtropical' ? regionalGrade({ kind:s.peakKind, wind:s.peakWind }).name : classification(s.peakWind, s.peakLon, s.peakLat, 1),
       gradeColor: regionalGrade({ kind:s.peakKind, wind: s.peakWind, lon: s.peakLon, lat: s.peakLat }).color,
       gradeNote: gradeNote({ kind:s.peakKind, lon: s.peakLon, lat: s.peakLat }),
@@ -387,9 +422,9 @@ export class Simulation {
     const waves = outbreaks(this.env,this.hours,winterTerrain(this.elevation));
     const e = sampleEnvironment(this.env, lon, lat, this.hours,waves);
     if (this.isLand(lon,lat)) e.temperature = landAir(e.temperature,e.sst,lat,
-      (this.env.seasonDay??240)+this.hours/24,this.elevation(lon,lat));
+      (this.env.seasonDay??240)+this.hours/24,this.elevation(lon,lat),e.referenceHeight,e.solar);
     const cooling = this.ocean.sample(lon, lat, this.hours);
-    return { ...e, sst: e.sst - cooling, ohc: Math.max(0, e.ohc - .409 * cooling * e.depth26 * .5), cooling };
+    return { ...e, sst: Math.max(-1.85,e.sst - cooling), ohc: Math.max(0, e.ohc - .409 * cooling * e.depth26 * .5), cooling };
   }
   inflowAt(s, center) {
     const old = this.inflowSamples.get(s.id);
@@ -524,7 +559,11 @@ export class Simulation {
       const capacity = tropical ? coupleInflow(s, e, this.inflowAt(s,e), dt) : thermalWindCapacity(e,s.lat);
       s.coldWake = e.cooling;
       const med = medicaneSupport(e), hybrid = subtropicalSupport(s, e);
-      const heat = Math.max(smooth(25.5, 29.5, e.sst), med, s.kind === 'subtropical' ? hybrid : 0);
+      // A weak precursor mixes much less cold water into the surface than a
+      // hurricane. Ramp up the deep-reservoir requirement as its wind grows.
+      const deepWater = smooth(12,36,s.wind);
+      const heat = Math.max(smooth(25.35+.15*deepWater,28.25+1.25*deepWater,e.sst),
+        med, s.kind === 'subtropical' ? hybrid : 0);
       if (s.kind !== 'cloud') {
         const north = this.environmentAt(s.lon, Math.min(70, s.lat + 2));
         const south = this.environmentAt(s.lon, Math.max(-83, s.lat - 2));
@@ -542,7 +581,7 @@ export class Simulation {
       const coriolis = smooth(5e-6, 2.3e-5, Math.abs(coriolisParameter(s.lat)));
       const brown = clamp(s.landEnergy || 0, 0, 1) * shearSupport;
       const support = heat * moisture * shearSupport * coriolis * (1 - clamp(e.high * .5, 0, .8))
-        * (.55 + .45 * smooth(10, 90, e.ohc)) * (1 - landFraction * (.92 - .5 * brown));
+        * (1 - (.29+.16*deepWater)*(1-smooth(10,90,e.ohc))) * (1 - landFraction * (.92 - .5 * brown));
       const convection = smooth(.08, .75, s.convection);
       // Integrate a several-hour heat-engine response, not an instantaneous
       // IR-to-wind lookup. A brief replacement cycle can retain a strong
@@ -551,8 +590,9 @@ export class Simulation {
         const old=s.sustainedHeating??s.fieldHeating;
         s.sustainedHeating=old+(s.fieldHeating-old)*(1-Math.exp(-dt/3));
       }else s.sustainedHeating=null;
-      const decoupled=Number.isFinite(s.sustainedHeating)?
+      const dormant=Number.isFinite(s.sustainedHeating)?
         smooth(24,58,s.wind)*(1-smooth(.17,.68,s.sustainedHeating))*(1-(s.transition||0)):0;
+      const decoupled=Math.max(dormant,.68*wallVentilation(s,dt));
       const medTarget = med * convection * s.organization;
       s.medicanelike = (s.medicanelike || 0) + (medTarget - (s.medicanelike || 0)) * (1 - Math.exp(-dt / 12));
       // Clouds and pressure highs have no eyewall to ventilate.
@@ -566,18 +606,9 @@ export class Simulation {
       const targetOrganization = clamp(support * (.15 + 1.1 * convection), 0, 1);
       s.organization += (targetOrganization - s.organization) * (1 - Math.exp(-dt / (targetOrganization > s.organization ? response.organizationHours : 12)));
       s.moisture += (moisture - s.moisture) * (1 - Math.exp(-dt / 10));
-      // Probability multiplier changes incubation, never bypasses environmental gates.
-      const cyclonic = Math.sign(s.lat) * s.fieldVorticity;
-      const rotation = smooth(.5e-6, 5e-6, cyclonic);
-      const convergent = smooth(1e-7, 3e-6, s.fieldConvergence);
       const occupied = s.kind === 'cloud' && (established.some(other => distance(s, other) < Math.max(450, other.radius * 1.6))
         || this.genesisHistory.some(other => this.hours - other.hour < 36 && distance(s, other) < 650));
-      const fertile = support > .25 && convection > .35 && rotation > .15 && convergent > .1 && e.shear < 19 && !land && !occupied;
-      s.favorableHours = fertile ? s.favorableHours + dt : Math.max(0, s.favorableHours - dt * 2);
-      s.incubation *= Math.exp(-dt / 72);
-      s.incubation = Math.max(0, s.incubation + dt * (fertile
-        ? support * convection * rotation * convergent * clamp(this.env.genesisMultiplier, .25, 4) : -.3));
-      if (s.kind === 'cloud' && s.favorableHours >= 24 && s.incubation > s.genesisThreshold && s.organization > .45) {
+      if (s.kind === 'cloud' && incubate(s,dt,support,convection,e.shear,land,occupied,this.env.genesisMultiplier)) {
         s.kind = 'disturbance'; established.push(s);
         this.genesisHistory.push({ lon: s.lon, lat: s.lat, hour: this.hours });
       }

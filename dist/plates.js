@@ -2,6 +2,7 @@ import {WorldCloudObserver} from './plate-observer.generated.js';
 import {SIDE} from './cloud-archive.js';
 import {InfraredPlates} from './infrared-archive.js';
 import {SatelliteView} from './satellite-view.js';
+import {WATER_MAP,INFRARED_MAP,SATELLITE_MAP} from './map-cartography.js';
 import {OTT_MIN_C,scaleRGBA} from './satellite-scales.js?v=ott-magenta-48';
 import {project,normalizeLongitude} from './map-math.js';
 import {visibleOpacity} from './cloud-shadow.js?v=cloud-material-49';
@@ -132,7 +133,8 @@ export class Plates {
     c.fillStyle='#090d11';c.fillRect(0,0,1800,1450);
     c.save();c.beginPath();c.rect(0,50,1800,1350);c.clip();
     c.translate(0,50);
-    c.fillStyle=infrared?'#243038':'#4c707f';c.fillRect(0,0,1800,1350);
+    const palette=infrared?INFRARED_MAP:layer==='cloud'?SATELLITE_MAP:WATER_MAP;
+    c.fillStyle=palette.sea;c.fillRect(0,0,1800,1350);
     const geography=(stroke)=>{
       c.save();c.scale(scale,scale);c.translate(-left,-top);
       const world=2*Math.PI;
@@ -141,7 +143,7 @@ export class Plates {
         if(stroke){
           c.strokeStyle='#10182098';c.lineWidth=3/scale;c.stroke(this.coast);
           c.strokeStyle='#f6dc60';c.lineWidth=1.55/scale;c.stroke(this.coast);
-        }else{c.fillStyle='#555d58';c.fill(this.land,'evenodd')}
+        }else{c.fillStyle=palette.land;c.fill(this.land,'evenodd')}
         c.restore();
       }
       c.restore();

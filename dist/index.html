@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-launch>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" media="(prefers-color-scheme:light)" content="#f4f7fa">
-  <meta name="theme-color" media="(prefers-color-scheme:dark)" content="#202227">
+  <meta name="theme-color" content="#020610">
+  <style>
+    /* Before CSS, the module graph or the native bridge is ready. */
+    html[data-launch],html[data-launch] body {background:#020610}
+    html[data-launch] .map-shell {visibility:hidden;opacity:0;pointer-events:none}
+  </style>
   <link rel="manifest" href="./app.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <meta name="description" data-zh-content="全球气旋教育模拟：连续水汽云水场、地形影响、地中海类热带气旋与全球海盆；非实况或气象预报。" content="Explore a simulated global atmosphere, tropical cyclones, terrain and satellite imagery. Not live weather or a forecast.">
@@ -16,11 +20,14 @@
   <link rel="stylesheet" href="./studio.css">
   <link rel="stylesheet" href="./interaction.css">
   <link rel="stylesheet" href="./touch.css">
-  <link rel="stylesheet" href="./instruments.css?v=2">
+  <link rel="stylesheet" href="./instruments.css?v=3">
+  <link rel="stylesheet" href="./events.css">
+  <link rel="stylesheet" href="./workspace.css">
 </head>
 <body>
-  <main class="map-shell" data-zh-aria-label="全球气旋地图" aria-label="Global cyclone map">
+  <main class="map-shell" inert data-zh-aria-label="全球气旋地图" aria-label="Global cyclone map">
     <canvas id="map" tabindex="0" data-zh-aria-label="地图。左键拖动平移，鼠标单击或触屏长按空白处打开生成菜单，触屏双击放大，长按数值图层查看读数，点击气旋只查看数据，Shift 开始手动干预，Escape 结束干预。方向键移动，加减键缩放，Enter 在视野中心生成或查看。" aria-label="Map. Drag with the left button to pan. Click empty space or touch and hold to create. Double-tap to zoom, hold a data layer for readings, or tap a cyclone to inspect. Shift to steer; Escape to release. Arrow keys pan, plus/minus zoom, Enter inspects or creates at the centre."></canvas>
+    <canvas id="wind-trails" aria-hidden="true" hidden></canvas>
     <button class="surface" id="open-home" aria-label="Home"><svg viewBox="0 0 24 24"><path stroke-width="2.4" d="m14.5 5-7 7 7 7"/></svg></button>
     <button class="surface" id="find" aria-label="Search storms and places" data-cn="搜索气旋和地点" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
@@ -32,8 +39,9 @@
       <button data-product="precipitation"><svg viewBox="0 0 24 24"><path d="M5 15a4 4 0 0 1 2-7.5 6 6 0 0 1 11.6.9A3.7 3.7 0 0 1 19 15M10 13l-2 4m6-2-3 6m7-4-1 2"/></svg><span data-cn="降水">Precipitation</span></button>
       <button data-product="ir-rbtop"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9M12 7a5 5 0 1 1-5 5M12 12 5 5"/><circle cx="12" cy="12" r="1"/></svg><span data-cn="红外">Infrared</span></button>
       <button data-product="convection"><svg viewBox="0 0 24 24"><path d="M6 15a4 4 0 1 1 1-8 6 6 0 0 1 11 1 4 4 0 0 1 0 8m-5-6-4 6h5l-3 6"/></svg><span data-cn="对流">Convection</span></button>
-      <button data-product="sst"><svg viewBox="0 0 24 24"><path d="M3 9q2.2 2.4 4.5 0t4.5 0 4.5 0 4.5 0M3 14q2.2 2.4 4.5 0t4.5 0 4.5 0 4.5 0M3 19q2.2 2.4 4.5 0t4.5 0 4.5 0 4.5 0M8 5a4 4 0 0 1 8 0"/></svg><span data-cn="海温">Sea temp.</span></button>
-      <button data-product="shear"><svg viewBox="0 0 24 24"><path d="M3 8h9a3 3 0 1 0-3-3M3 12h16a3 3 0 1 0-2.8-4M5 16h8a3 3 0 1 1-3 3"/></svg><span data-cn="风切变">Wind shear</span></button>
+      <button data-product="sst"><svg viewBox="0 0 24 24"><path d="M3 9q2.2 2.4 4.5 0t4.5 0 4.5 0 4.5 0M3 14q2.2 2.4 4.5 0t4.5 0 4.5 0 4.5 0M3 19q2.2 2.4 4.5 0t4.5 0 4.5 0 4.5 0M8 5a4 4 0 0 1 8 0"/></svg><span data-cn="海温">SST</span></button>
+      <button data-product="wind"><svg viewBox="0 0 24 24"><path d="M2 8h9a3 3 0 1 0-3-3M2 12h17a2.5 2.5 0 1 0-2.5-2.5M5 16h8a3 3 0 1 1-3 3"/></svg><span data-cn="风场">Wind</span></button>
+      <button data-product="shear"><svg viewBox="0 0 24 24"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></svg><span data-cn="风切变">Shear</span></button>
       <hr>
       <button id="layer-toggle" aria-label="Map layers" data-cn="地图显示类型" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span id="current-layer"></span><span id="more-title" data-cn="全部图层">All layers</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
     </nav>
@@ -48,7 +56,7 @@
     </dialog>
     <div class="simulation-clock surface" data-zh-aria-label="模拟时间控制" aria-label="Simulation clock">
       <div class="clock-reading">
-        <button type="button" id="pause" aria-pressed="false" data-zh-aria-label="暂停模拟" aria-label="Pause simulation" data-zh-title="暂停或继续" title="Pause or resume"><span id="sim-time"></span></button>
+        <button type="button" id="pause" aria-pressed="false" data-zh-aria-label="暂停模拟" aria-label="Pause simulation" data-zh-title="暂停或继续" title="Pause or resume"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="22"/><path class="pause-bars" d="M15 15a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2zm9 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2z"/><path class="play-arrow" d="M17 14.7q0-2.5 2.3-1.3l13 7.2q2.4 1.4 0 2.8l-13 7.2Q17 31.8 17 29.3z"/></svg><span id="sim-time"></span></button>
         <div class="clock-info">
         <button type="button" id="time-reveal" aria-controls="schedule" aria-expanded="false">
           <small><span id="sim-calendar"></span><span id="sim-day"></span><span id="actual-rate"></span></small>
@@ -75,6 +83,7 @@
       <button id="reset" data-zh-aria-label="恢复全球全览" aria-label="Reset world view" data-zh-title="全球全览（Home）" title="World view (Home)"><svg viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M9 12h6m-3-3v6"/></svg></button>
       </div>
       <div id="overlay-tools" class="surface overlay-tools">
+      <button id="open-settings" aria-haspopup="dialog" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.00 3.00 13.41 3.11 14.41 1.57 17.67 2.93 17.29 4.72 18.36 5.64 19.28 6.71 21.07 6.33 22.43 9.59 20.89 10.59 21.00 12.00 20.89 13.41 22.43 14.41 21.07 17.67 19.28 17.29 18.36 18.36 17.29 19.28 17.67 21.07 14.41 22.43 13.41 20.89 12.00 21.00 10.59 20.89 9.59 22.43 6.33 21.07 6.71 19.28 5.64 18.36 4.72 17.29 2.93 17.67 1.57 14.41 3.11 13.41 3.00 12.00 3.11 10.59 1.57 9.59 2.93 6.33 4.72 6.71 5.64 5.64 6.71 4.72 6.33 2.93 9.59 1.57 10.59 3.11Z"/><circle cx="12" cy="12" r="3.5"/></svg></button>
       <button id="environment-edit-toggle" data-zh-aria-label="环境设置" aria-label="Environment" title="Environment" data-zh-title="环境设置" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg><span data-zh-text="环境设置">Environment</span></button>
       <button id="ranking-toggle" data-zh-aria-label="气旋排行榜" aria-label="Cyclone leaderboard" aria-expanded="false" data-zh-title="排行榜" title="Leaderboard"><svg viewBox="0 0 24 24"><path d="M8 20V10h8v10M3 20v-6h5m8-8h5v14M3 20h18M10 5l2-2 2 2"/></svg></button>
       <button id="info-toggle" aria-label="Map information and wind radii" data-zh-aria-label="地图信息及风圈" title="Map information and wind radii (H)" data-zh-title="显示 / 隐藏地图信息和风圈 (H)" aria-pressed="true" aria-keyshortcuts="H">
@@ -99,6 +108,7 @@
           <strong id="system-title"></strong><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <div id="storm-mods" hidden></div>
+        <button id="review-storm" type="button" aria-haspopup="dialog" hidden></button>
         <button id="close-panel" aria-label="Close inspector" data-cn="关闭气旋信息"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
       <div id="system-metrics" hidden>
@@ -159,8 +169,10 @@
   </main>
   <dialog id="home" aria-labelledby="game-title" autofocus>
     <div class="home-sky" aria-hidden="true"></div>
-    <img class="home-poster" src="./orbit.webp" alt="" fetchpriority="high">
-    <canvas id="home-projection" aria-hidden="true" hidden></canvas>
+    <div class="home-earth" aria-hidden="true">
+      <img class="home-poster" src="./orbit.webp" alt="" fetchpriority="high">
+      <canvas id="home-projection" aria-hidden="true" hidden></canvas>
+    </div>
     <button id="play-game" type="button" aria-label="Enter the map"></button>
     <button class="home-mark" id="home-settings" popovertarget="home-options" aria-label="Circling settings" data-zh-aria-label="Circling 设置"><img src="mark.svg" alt=""></button>
     <div id="home-options" class="surface" popover>
@@ -168,6 +180,7 @@
       <a href="./credits.html" target="_blank" rel="noopener" data-en="About Circling" data-zh="关于 Circling"></a>
     </div>
     <div class="home-toolbar">
+      <button id="start-preferences" type="button" aria-label="Settings" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.00 3.00 13.41 3.11 14.41 1.57 17.67 2.93 17.29 4.72 18.36 5.64 19.28 6.71 21.07 6.33 22.43 9.59 20.89 10.59 21.00 12.00 20.89 13.41 22.43 14.41 21.07 17.67 19.28 17.29 18.36 18.36 17.29 19.28 17.67 21.07 14.41 22.43 13.41 20.89 12.00 21.00 10.59 20.89 9.59 22.43 6.33 21.07 6.71 19.28 5.64 18.36 4.72 17.29 2.93 17.67 1.57 14.41 3.11 13.41 3.00 12.00 3.11 10.59 1.57 9.59 2.93 6.33 4.72 6.71 5.64 5.64 6.71 4.72 6.33 2.93 9.59 1.57 10.59 3.11Z"/><circle cx="12" cy="12" r="3.5"/></svg></button>
       <button id="buy-coffee" type="button" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h14v5a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 10h1.5a3 3 0 0 1 0 6H17M7 6c-2-2 2-2 0-4m5 4c-2-2 2-2 0-4"/></svg>
         <span data-en="Buy me a coffee" data-zh="请我喝杯咖啡"></span>
@@ -180,12 +193,41 @@
     <div class="home-main">
       <div class="home-actions surface">
         <button id="manage-saves" disabled><svg viewBox="0 0 24 24"><path d="M4 9h16v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM3 4h18v5H3zM10 13h4"/></svg><span data-en="Saves" data-zh="存档"></span></button>
-        <button id="manage-mods"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span data-en="Plugins" data-zh="管理插件"></span></button>
+        <button id="manage-mods"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span data-en="Plugins" data-zh="插件"></span></button>
         <button id="add-mod" type="button"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg><span data-en="Add plugin" data-zh="添加插件"></span></button>
       </div>
       <output class="home-notice" role="status"></output>
+      <button type="button" id="launch-retry" hidden onclick="location.reload()" data-en="Couldn’t load the map. Retry" data-zh="地图载入失败，重试"></button>
     </div>
   </dialog>
+  <script>
+    // Mount the actual start screen during parsing: there is no in-between
+    // frame with a map toolbar, and no splash timer racing the data load.
+    (()=>{
+      const root=document.documentElement,home=document.getElementById('home');
+      const params=new URLSearchParams(location.search);
+      if(window.webkit?.messageHandlers?.circling)root.dataset.platform='mac';
+      if(params.get('case')==='pacific')return;
+      let lang=params.get('lang');
+      if(lang!=='zh'&&lang!=='en'){
+        try{lang=localStorage.getItem('typhoon-plain-language')}catch{}
+      }
+      const zh=lang==='zh';
+      root.lang=zh?'zh-CN':'en';
+      for(const el of home.querySelectorAll('[data-en]'))el.textContent=zh?el.dataset.zh:el.dataset.en;
+      const play=document.getElementById('play-game');
+      play.setAttribute('aria-label',zh?'进入地图':'Enter the map');
+      // Remember an immediate tap, including when the app is cold and the
+      // dynamic map and its modules have not finished loading.
+      const queue=()=>home.classList.add('waiting');
+      play.onclick=queue;
+      home.onkeydown=e=>{
+        if(e.target===home&&['Enter',' '].includes(e.key)){e.preventDefault();queue()}
+      };
+      home.oncancel=e=>e.preventDefault();
+      home.showModal();
+    })();
+  </script>
   <input type="file" id="mod-file" accept=".tmod" hidden>
   <dialog id="studio" aria-labelledby="studio-title">
     <header><h2 id="studio-title"></h2><button id="studio-share" class="share-button" hidden aria-label="Share" data-cn="分享" popovertarget="studio-actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5 12 2.5l4 4M12 3v12M7 10H5.5A1.5 1.5 0 0 0 4 11.5v8A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H17"/></svg></button><button id="studio-close" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
@@ -194,6 +236,6 @@
     <output class="studio-notice" role="status"></output>
   </dialog>
   <script type="module" src="./corners.js"></script>
-  <script type="module" src="./app.js?v=atlas"></script>
+  <script type="module" src="./app.js?v=atlas" onerror="document.getElementById('launch-retry').hidden=false"></script>
 </body>
 </html>

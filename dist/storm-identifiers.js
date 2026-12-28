@@ -24,14 +24,17 @@ export class StormIdentifiers {
     this.startDay=startDay;
     this.formal=new Map(); this.invest=new Map();
   }
-  update(s,systems,hours) {
+  update(s,systems,hours,formalDecision) {
     if ((s.kind!=='disturbance' && s.kind!=='subtropical') || s.wind<7) return;
     const letter=basinLetter(s.lon,s.lat);
     const crossing = (s.trackLetter==='L' && letter==='E') || (s.trackLetter==='E' && letter==='L');
     if (s.trackStage==='cyclone' && !crossing) return;
     // A disturbance is not a numbered depression merely because it is visible.
     // This organization/wind gate is a model proxy for an advisory decision.
-    const kt=s.wind*3600/1852, formal=s.trackStage==='cyclone' || kt>=34-1e-10 || (kt>=25 && s.organization>=.35);
+    const kt=s.wind*3600/1852;
+    // A forecast desk can hold a strong invest or promote an unnumbered
+    // depression. Once issued, a cyclone number survives downgrades.
+    const formal=s.trackStage==='cyclone' || (formalDecision ?? (kt>=34-1e-10 || (kt>=25 && s.organization>=.35)));
     if (!formal && s.trackCode && s.trackLetter===letter) return;
     const used=n=>systems.some(other=>other!==s && other.trackCode===code(n,letter));
     let n;

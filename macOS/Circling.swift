@@ -15,14 +15,22 @@ struct CirclingApp: App {
                     }.padding()
                 } else {
                     MapView(web: session.web)
+                        .ignoresSafeArea(.container,edges:.top)
+                        .background(Color(red:2/255,green:6/255,blue:16/255))
                 }
             }
             .frame(minWidth: 680, minHeight: 510)
             .onAppear { session.start() }
             .onDisappear { session.stop() }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1260, height: 800)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button(session.chinese ? "设置…" : "Settings…") { session.click("open-settings") }
+                    .keyboardShortcut(",", modifiers:.command)
+                    .disabled(!session.ready || !session.commands.contains("settings"))
+            }
             CommandGroup(after: .importExport) {
                 Button("Export Satellite Image…") { session.click("save-image") }
                     .keyboardShortcut("s", modifiers:[.command,.shift])
@@ -64,6 +72,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
     @Published var error: String?
     @Published var ready = false
     @Published var commands = Set<String>()
+    @Published var chinese = UserDefaults.standard.string(forKey:"language") == "zh"
     let web = WKWebView()
     private var server: BundleServer?
     private var base: URL?
@@ -81,15 +90,23 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                 window.testError = e.message || e.target?.src || 'Resource error';
             }, true);
             window.addEventListener('unhandledrejection', e => { window.testError = String(e.reason); });
+            // An unavailable GPU path otherwise silently falls back to flat cloud tiles.
+            const warn = console.warn.bind(console);
+            console.warn = (...args) => {
+                if (/Satellite detail unavailable|Thermal map fallback/.test(args[0]))
+                    window.testRendererError = args.join(' ');
+                warn(...args);
+            };
             """
             web.configuration.userContentController.addUserScript(WKUserScript(source: diagnostics, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         // WebKit isolates localStorage by the ephemeral loopback port.
-        if !testing, let saved = UserDefaults.standard.data(forKey:"circlingMods") {
-            let script = "if (location.hostname === '127.0.0.1') localStorage.setItem('circling:mods:1',decodeURIComponent(escape(atob('\(saved.base64EncodedString())'))))"
+        for (key,item) in [("circlingMods","circling:mods:1"),("circlingPreferences","circling:preferences:v1")] {
+            guard !testing, let saved = UserDefaults.standard.data(forKey:key) else { continue }
+            let script = "if (location.hostname === '127.0.0.1') localStorage.setItem('\(item)',decodeURIComponent(escape(atob('\(saved.base64EncodedString())'))))"
             web.configuration.userContentController.addUserScript(WKUserScript(source:script, injectionTime:.atDocumentStart, forMainFrameOnly:true))
         }
-        web.underPageBackgroundColor = .windowBackgroundColor
+        web.underPageBackgroundColor = NSColor(srgbRed:2/255,green:6/255,blue:16/255,alpha:1)
         // Only changes to modal controls can affect native menu availability.
         // No polling on the render loop or tracking across map updates.
         let scope = """
@@ -98,17 +115,19 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
           let last;
           const update=()=>{
             const actions=[];
+            if(!$('dialog[open]:not(#home)'))actions.push('settings');
             if($('#plate-viewer[open]'))actions.push('zoom');
             else if($('#studio[open].plates')){
               if($('#obs-play:enabled'))actions.push('play');
               if($('#save-image:enabled'))actions.push('export');
-            }else if(!$('dialog[open]'))actions.push('map','play','zoom');
+            }else if(!document.documentElement.hasAttribute('data-launch')&&!$('dialog[open]'))actions.push('map','play','zoom');
             const key=actions.join(' ');
             if(last!==key){
               last=key;window.webkit.messageHandlers.circling.postMessage({commands:key});
             }
           };
           const observer=new MutationObserver(update);
+          observer.observe(document.documentElement,{attributeFilter:['data-launch']});
           observer.observe(document.body,{childList:true});
           for(const d of document.querySelectorAll('dialog'))observer.observe(d,{attributeFilter:['open']});
           observer.observe($('.studio-body'),{childList:true,subtree:true,attributeFilter:['disabled']});
@@ -166,11 +185,15 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
         web.evaluateJavaScript("""
         (()=>{
           const key='\(id)',image=document.querySelector('#plate-viewer[open]');
+          if(key==='open-settings'&&!document.querySelector('dialog[open]:not(#home)')){
+            document.querySelector(document.querySelector('#home[open]')?'#start-preferences':'#open-settings')?.click();
+            return;
+          }
           if(image)image.dispatchEvent(new CustomEvent('image-command',{detail:key}));
           else if(document.querySelector('#studio[open].plates')){
             if(key==='pause')document.getElementById('obs-play')?.click();
             if(key==='save-image')document.getElementById('save-image')?.click();
-          }else if(!document.querySelector('dialog[open]'))document.getElementById(key)?.click();
+          }else if(!document.documentElement.hasAttribute('data-launch')&&!document.querySelector('dialog[open]'))document.getElementById(key)?.click();
         })();
         """)
     }
@@ -183,7 +206,12 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
         guard !testing else { return }
         if let change = message.body as? [String:String],let mods = change["mods"],mods.utf8.count < 65536 {
             UserDefaults.standard.set(Data(mods.utf8),forKey:"circlingMods")
+        } else if let settings = (message.body as? [String:String])?["preferences"],
+                  settings.utf8.count <= 512, let data = settings.data(using:.utf8),
+                  (try? JSONSerialization.jsonObject(with:data)) is [String:Any] {
+            UserDefaults.standard.set(data,forKey:"circlingPreferences")
         } else if let lang = message.body as? String, ["zh","en"].contains(lang) {
+            chinese = lang == "zh"
             UserDefaults.standard.set(lang,forKey:"language")
         }
     }
@@ -247,9 +275,26 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                     if testing {
                         let test = """
                         const b=id=>document.getElementById(id);
+                        const root=document.documentElement;
+                        const map=b('map').closest('main');
+                        if(!b('home').open || !root.hasAttribute('data-launch') || !map.inert ||
+                           getComputedStyle(map).visibility!=='hidden')return false;
+                        b('start-preferences').click();
+                        if(!b('preferences').open)return false;
+                        b('pref-split').click();
+                        if(b('navigator').hidden && b('watch-strip').hidden)return false;
+                        if(!document.hidden){
+                          for(let i=0;i<35&&!b('preferences').style.clipPath;i++){
+                            await new Promise(resolve=>setTimeout(resolve,40));
+                          }
+                          const edge=b('preferences').style;
+                          if(!(edge.clipPath+edge.getPropertyValue('border-shape')).includes('path('))return false;
+                        }
+                        b('pref-split').click();
+                        b('preferences').close();
                         b('play-game').click();
                         for(let i=0;b('home').open&&i<80;i++)await new Promise(resolve=>setTimeout(resolve,80));
-                        if(b('home').open)return false;
+                        if(b('home').open||map.inert||root.hasAttribute('data-launch'))return false;
                         b('pause').click();b('layer-toggle').click();
                         const ok=!b('layer-menu').hidden;b('layer-menu').querySelector('[data-layer="ir-ott"]').click();
                         return ok && b('map').closest('main').dataset.cloudLayer==='ir-ott' && b('layer-menu').hidden;
@@ -330,6 +375,9 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                             guard try await view.evaluateJavaScript(zoom) as? Double ?? 0 > 1 else { fail("Zoom in");return }
                             click("reset")
                             guard try await view.evaluateJavaScript(zoom) as? Double == 1 else { fail("Fit image");return }
+                            if let problem = try await view.evaluateJavaScript("window.testRendererError || ''") as? String, !problem.isEmpty {
+                                fail("Cloud renderer: " + problem);return
+                            }
                             print("PASS: bundled map, module worker, \(renderer), pause, OTT, snow, cold air, precipitation, isolated save/load/delete, satellite viewer and native zoom")
                         } catch { fail("Save test: \(error)");return }
                         exit(0)

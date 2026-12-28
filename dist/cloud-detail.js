@@ -3,10 +3,13 @@ import { clamp, radiusOfMaximumWind } from './simulation.js?v=eye-42';
 import { longitudeDelta } from './geography.js';
 import { project, unproject } from './map-math.js';
 import {advanceEyeLowCloud} from './eye-low-cloud.js';
+import {advanceInnerColumns} from './inner-columns.js';
+import {advanceOutflowTop,UpperCloud} from './upper-cloud.js';
 import {startNest} from './nest-job.js';
 
 const QUANTITIES = ['vapor', 'water', 'temperature', 'cold'];
-const AUXILIARY_QUANTITIES = ['displayPrevious', 'soilWater', 'soilHeat', 'convection', 'eyeWater', 'eyeVapor'];
+const AUXILIARY_QUANTITIES = ['displayPrevious', 'soilWater', 'soilHeat', 'convection', 'eyeWater', 'eyeVapor','outflowTop','anvilIce'];
+const BOUNDARY_QUANTITIES=[...QUANTITIES,'anvilIce'];
 const REGRID_QUANTITIES = [...QUANTITIES, ...AUXILIARY_QUANTITIES];
 const arrivalWeight = (patch, time) => {
   const t = clamp((time - (patch.createdAt ?? time)) / 3, 0, 1);
@@ -110,12 +113,15 @@ export class CloudDetails {
       patch.displayPrevious ||= new Float32Array(patch.n);
       patch.eyeWater ||= new Float32Array(patch.n);
       patch.eyeVapor ||= new Float32Array(patch.n);
+      patch.outflowTop ||= new Float32Array(patch.n);
+      patch.anvilIce ||= new Float32Array(patch.n);
     }
-    const names = boundaryOnly ? QUANTITIES : REGRID_QUANTITIES;
+    const names = boundaryOnly ? BOUNDARY_QUANTITIES : REGRID_QUANTITIES;
     const output = names.map(name => patch[name]);
     const channels = field => names.map(name => name === 'displayPrevious'
       ? field.displayPrevious || (field.time > 0 ? field.next[1] : field.water)
-      : field[name] || ((name === 'eyeWater' || name === 'eyeVapor')
+      : name==='anvilIce' ? field.anvilIce??field.upperCloud?.ice??(field.emptyEyeLayer??=new Float32Array(field.n))
+      : field[name] || ((name === 'eyeWater' || name === 'eyeVapor' || name==='outflowTop')
         ? (field.emptyEyeLayer??=new Float32Array(field.n)) : undefined));
     const sourceChannels = channels(source), parentChannels = source === parent ? sourceChannels : channels(parent);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -267,6 +273,17 @@ export class CloudDetails {
       if(!wait)solve();
       const finish=()=>{
         if(wait&&!wait())solve();
+        if(elapsed>0){
+          if(storm.kind==='disturbance')advanceOutflowTop(patch,storm,radiusOfMaximumWind(storm),elapsed);
+          else patch.outflowTop?.fill(0);
+          // A finer estimate of the parent's anvil; never feed both
+          // condensate estimates to the same column or the intensity model.
+          const aloft=patch.upperTransport??=new UpperCloud(patch.n);
+          aloft.ice=patch.anvilIce;
+          aloft.advance(patch,systems,elapsed);
+          patch.anvilIce=aloft.ice;
+          advanceInnerColumns(patch,storm,radiusOfMaximumWind(storm),elapsed);
+        }
         if(patch.time>0 && patch.feedbackTime!==parent.time)this.restrictToParent(patch);
       };
       if(dispersed)pending.push(finish);else finish();

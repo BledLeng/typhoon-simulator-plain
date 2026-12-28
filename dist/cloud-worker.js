@@ -1,7 +1,9 @@
 import { CloudArchive } from './cloud-archive.js';
 import {visibleChannels,thermalColumns} from './cloud-sampling.js';
+import {parcelAtlas} from './cloud-parcels.js';
 import { precipitationField } from './precipitation.js';
 import {surfaceSnapshot,winterProbe} from './snow.js';
+import {windField,windPixels} from './wind-field.js';
 import { precipitationImage, precipitationPixels } from './precipitation-renderer.js';
 import {packFields,resumeFields} from './field-checkpoint.js';
 import { MoistAtmosphere } from './cloud-field.js?v=cold-towers-52';
@@ -14,10 +16,13 @@ import { WorldCloudObserver } from './world-cloud-observer.js?v=cold-towers-52';
 import { CpuWorldObserver } from './world-cloud-reference.js?v=cold-towers-52';
 import { queueWorkerMessages } from './worker-queue.js?v=global-39';
 let field, details, observer, lastCandidates = -Infinity;
-let archive;
+let archive,parcels;
 async function receive({ data }) {
   if (data.type === 'init') {
-    const kernel=await parallelKernel(data.width*data.height,data.height);
+    const setup=parallelKernel(data.width*data.height,data.height);
+    // Prepare the reusable spectrum off the UI thread while WASM loads.
+    parcels=parcelAtlas(data.seed);
+    const kernel=await setup;
     field = new MoistAtmosphere(data.seed,data.width,data.height,new Uint8Array(data.land),undefined,kernel);
     field.terrain = data.terrain;
     if(data.checkpoint){
@@ -35,7 +40,8 @@ async function receive({ data }) {
       try{
         const result=observer.image ? observer.image('cloud') :
           new ImageData(new Uint8ClampedArray(observer.pixels('cloud')),observer.width,observer.height);
-        data.port.postMessage({result},observer.image?[result]:[]);
+        const channels=visibleChannels(field,details,field.systems||[],observer.windData,observer.light);
+        data.port.postMessage({result:{image:result,channels}},[channels.pixels.buffer,...(observer.image?[result]:[])]);
       }catch(error){data.port.postMessage({error:String(error)})}
       finally{data.port.close()}
       return;
@@ -102,19 +108,23 @@ async function receive({ data }) {
     const profiles=detector?thermalColumns(field,details,data.systems,observer.width,observer.height):undefined;
     const channels=data.layer==='cloud'||data.layer==='day-night'?visibleChannels(field,details,data.systems,observer.windData,observer.light):null;
     archive?.record(field,details,data.systems,data.hours,observer,profiles,channels);
+    const wind=data.layer==='wind'?windField(field,details.patches,data.systems,!steps):null;
     const scalar=field.scalarProbe(data.layer);
-    const pixels=bitmap?null:(observed||field.pixels(data.layer,blend,undefined,scalar));
+    const pixels=wind?windPixels(wind):bitmap?null:(observed||field.pixels(data.layer,blend,undefined,scalar));
     const candidates = field.time - lastCandidates >= 6 ? field.candidates(data.systems) : [];
     if (field.time - lastCandidates >= 6) lastCandidates = field.time;
     const transfers=[bitmap||pixels.buffer];
+    if(parcels)transfers.push(parcels.buffer);
     if(channels)transfers.push(channels.pixels.buffer);
     const surface=surfaceSnapshot(field);
     const winter=winterProbe(field,data.layer);
     if(scalar)transfers.push(scalar.data.buffer);
     if(winter)transfers.push(winter.data.buffer);
+    if(wind)transfers.push(wind.uv.buffer,...wind.nests.map(n=>n.uv.buffer));
     if(surface)transfers.push(surface.cover.buffer);
     if(rain)transfers.push(rain.bytes.buffer,...rain.nests.map(n=>n.bytes.buffer));
-    self.postMessage({ rain,surface,winter,scalar, width: bitmap?.width ?? (observed?observer.width:field.width), height: bitmap?.height ?? (observed?observer.height:field.height),
+    const spectrum=parcels;parcels=null;
+    self.postMessage({ spectrum,rain,surface,winter,wind,scalar, width: bitmap?.width ?? (observed?observer.width:field.width), height: bitmap?.height ?? (observed?observer.height:field.height),
       ...(bitmap ? {bitmap} : {buffer:pixels.buffer}),detector,profiles,observation:observer.image?'global-gpu':'global-cpu',
       hours: data.hours, fieldHours: field.time, seasonDay:field.seasonDay, patches:[], channels, workMs: performance.now() - started,
       kernel: field.kernel ? 'wasm-f64' : 'js-reference',lanes:field.kernel?.lanes||1,

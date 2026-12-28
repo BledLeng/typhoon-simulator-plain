@@ -1,16 +1,37 @@
 // Banding is organisation of the inner rainband, not optical clearing of the eye.
-// These are reduced-order tendencies. The moisture solver decides where cloud forms.
+// A diagnostic only: neither the solver nor the observer draws a spiral from it.
 const ramp = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
+
+// First azimuthal moments of the latent heat at successive radii. In grid
+// coordinates y grows southward, so a trailing arm turns clockwise outwards
+// in the Northern Hemisphere. A straight shear displacement is not a band.
+export function wrappingAscent(moments, latitude) {
+  const spin = latitude < 0 ? -1 : 1;
+  let lastX = 0, lastY = 0, lastWeight = 0, evidence = 0;
+  for (let k = 0; k < moments.length; k += 3) {
+    const mass = moments[k], x = moments[k + 1], y = moments[k + 2];
+    const length = Math.hypot(x, y);
+    const weight = ramp(1, 5, mass) * ramp(.13, .45, length / Math.max(mass, 1e-6));
+    if (weight && lastWeight) {
+      const turn = spin * (lastX * y - lastY * x) / length;
+      evidence += Math.min(lastWeight, weight) * ramp(.13, .59, turn);
+    }
+    lastWeight = weight;
+    if (weight) { lastX = x / length; lastY = y / length; }
+  }
+  return ramp(1, 2.7, evidence);
+}
 
 export function evolveBanding(s, support, convection, shear, humidity, dt) {
   const old = s.eyeBand || 0;
   if (!old && (s.kind !== 'disturbance' || s.wind <= 28)) return;
   // A covered, nearly axisymmetric core can instead clear from the centre.
   // Do not send every favourable vortex through the banding-eye pathway.
-  const bandSupport = .22 + .6 * (1 - ramp(.48, .84, s.coreSymmetry ?? .55)) + .18 * ramp(2, 8, shear);
+  const bandSupport = (s.fieldBand ?? 0) * (1 - ramp(.52, .86, s.fieldClosure ?? 1))
+    * (1 - ramp(.04, .38, s.eyewallCycle?.strength || 0));
   const target = s.kind !== 'disturbance' || s.absorbedBy ? 0 :
     ramp(28, 44, s.wind) * ramp(.35, .75, s.organization) * ramp(.16, .50, s.warmCore)
     * ramp(.22, .55, support) * ramp(.32, .70, convection) * ramp(56, 79, humidity)
@@ -18,15 +39,6 @@ export function evolveBanding(s, support, convection, shear, humidity, dt) {
     * (1 - ramp(.25, .78, s.eye)) * (1 - (s.transition || 0)) * bandSupport;
   s.eyeBand = old + (target - old) * -Math.expm1(-dt / (target > old ? 6 : 4));
   if (s.eyeBand < .001 && !target) s.eyeBand = 0;
-}
-
-// Signed angular convergence anomaly; changes sign around a given radius.
-// Each radius lags the inner band in the local direction of circulation.
-export function bandAnomaly(q, ux, uy, angle, spin, amplitude) {
-  if (!(amplitude > .01 && q > .38 && q < 2.7)) return 0;
-  const a = angle - spin * 4.4 * Math.log(q);
-  const alignment = ux * Math.cos(a) + uy * Math.sin(a);
-  return amplitude * ramp(.38, .72, q) * (1 - ramp(1.75, 2.7, q)) * alignment;
 }
 
 export function eyeStructure(s) {

@@ -8,6 +8,9 @@ export function connectDevice(getGame,openHome,cancel){
     const height=Math.max(0,Math.round(px));
     root.style.setProperty('--inset-ime',height+'px');
     root.toggleAttribute('data-ime',height>0);
+    if(height&&document.activeElement?.matches('#environment-editor input,#studio input')){
+      requestAnimationFrame(()=>document.activeElement?.scrollIntoView({block:'nearest',behavior:'instant'}));
+    }
   }
   if(!android){
     // Browser keyboards generally resize only the visual viewport.
@@ -40,13 +43,14 @@ export function connectDevice(getGame,openHome,cancel){
     const game=getGame();
     if(game?.studio?.closeShare())return true;
     const dialog=document.querySelector('#plate-viewer[open]') ||
-      document.querySelector('#studio[open],#search[open],#ranking-panel[open]');
+      document.querySelector('#preferences[open],#bulletin[open],#studio[open],#search[open],#ranking-panel[open]');
     if(dialog){
       if(dialog.dispatchEvent(new Event('cancel',{cancelable:true})))dialog.close();
       return true;
     }
     if(document.querySelector('#home').open||!game)return false;
-    if(game.layerMenu.isOpen)game.layerMenu.close();
+    if(game.editor.events.picking)game.editor.events.finish();
+    else if(game.layerMenu.isOpen)game.layerMenu.close();
     else if(game.menu.isOpen)game.menu.close();
     else if(game.editor.isOpen)game.editor.show(false);
     else if(!game.panel.hidden)game.showPanel(false);

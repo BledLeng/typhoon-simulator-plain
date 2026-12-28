@@ -13,16 +13,16 @@ const doubles=new Set([20,21,23,24,26]);
 export async function loadCloudKernel(bytes) {
   if(bytes instanceof WebAssembly.Module){module=bytes;return}
   if(!bytes) {
-    const response=await fetch(new URL('./cloud-kernel.wasm?v=shallow-3',import.meta.url),{signal:AbortSignal.timeout(5000)});
+    const response=await fetch(new URL('./cloud-kernel.wasm?v=curve-4',import.meta.url),{signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error(`Cloud kernel HTTP ${response.status}`);
     bytes=await response.arrayBuffer();
   }
   module=await WebAssembly.compile(bytes);
 }
 
-export function makeCloudKernel(n,h) {
+export function makeCloudKernel(n,h,nested=false) {
   if(!module)return null;
-  try { return allocateCloudKernel(n,h); }
+  try { return allocateCloudKernel(n,h,null,nested); }
   catch { return null; } // Memory-constrained devices retain the JS path.
 }
 
@@ -45,17 +45,20 @@ export async function parallelKernel(n,h) {
   }catch(error){console.warn('Using serial cloud kernel:',String(error))}
 }
 
-function allocateCloudKernel(n,h,options) {
+function allocateCloudKernel(n,h,options,nested=false) {
   const {exports}=new WebAssembly.Instance(options?.binary||module,{env:{memory:options?.memory,exp:Math.exp},math:{exp:Math.exp}});
   const storage=options?.memory||exports.memory;
   const base=Number(exports.__heap_base.value);
   if(options){options.base=base;options.prepare=exports.prepare}
-  const size=options?38:36;
+  // Slots 36 and 37 are parallel soil scratch; 38 is reserved for
+  // curved parcel departures on a moving nest. No world-sized copy.
+  const size=nested?39:options?38:36;
   const heap=base+(options?.count||0)*65536,pointers=new Uint32Array(size),lengths=[];
   let end=heap+size*4;
   for(let i=0;i<size;i++) {
     end=Math.ceil(end/8)*8;pointers[i]=end;
-    const length=i===29||i===30?h:n;lengths.push(length);
+    const length=i===29||i===30?h:i===38?4*n:nested&&i>=36?0:n;
+    lengths.push(length);
     end+=length*(doubles.has(i)?8:4);
   }
   const pages=Math.ceil(end/65536)-storage.buffer.byteLength/65536;
@@ -107,6 +110,7 @@ function allocateCloudKernel(n,h,options) {
     return owner[k]=view;
   }
   return {
+    arcs:arrays[38],
     get lanes(){return options?.team.lanes||1},
     get team(){return options?.team},
     sensor(f,b,m,light,calculate){
@@ -116,7 +120,7 @@ function allocateCloudKernel(n,h,options) {
       try{
         const {upperU,upperV,sst,convectiveActivity}=f.envFields;
         const {width,temperature,water,vapor,convection,seaCooling,soilHeat,tower,cold,sink,u,v}=f;
-        const data={width,temperature,water,vapor,convection,seaCooling,soilHeat,tower,cold,sink,u,v,
+        const data={width,kmx:f.kmx,kmy:f.kmy,temperature,water,vapor,convection,seaCooling,soilHeat,tower,cold,sink,u,v,
           envFields:{upperU,upperV,sst,convectiveActivity}};
         const scan=options.scan??={
           field:new Float32Array(new SharedArrayBuffer(b.byteLength)),

@@ -30,6 +30,49 @@ export function cloudDepth(t,rh,excess,deficit,shear,loading,trigger,top){
   return depth>base?depth:0;
 }
 
+
+// Nests have open boundaries and a much shorter overturning length than
+// the parent atmosphere. Exchange between a precipitating updraft and
+// adjacent columns over ~2–3 cloud depths. Never wrap a patch, force a
+// return inside the resolved core, or exchange vapour across the eye.
+export function bandReturn(f) {
+  const {width:w,height:h,n,kmx,kmy,water,cold,convection,coreSupport,lift,sink}=f;
+  const mid=h>>1,dx=kmx[mid],dy=kmy[mid];
+  if (dx>45 || dy>45 || w<6 || h<6) return;
+  const plume=f.bandPlume??=new Float32Array(n);
+  const change=f.bandExchange??=new Float32Array(n);
+  change.fill(0);
+  for(let i=0;i<n;i++){
+    const active=convection[i]/(.16+convection[i]);
+    const loaded=cold[i]/(1.5+cold[i]);
+    const source=lift[i]+.58*active-.81*loaded;
+    plume[i]=water[i]/(.46+water[i])*source;
+  }
+  // The same work is positive on the rising side and negative on the
+  // returning side. Weight the two columns by physical, not pixel, area.
+  const sx=Math.max(1,Math.round(39/dx)), sy=Math.max(1,Math.round(39/dy));
+  const tx=Math.max(1,Math.round(24/dx)), ty=Math.max(1,Math.round(24/dy));
+  for (let d=0;d<4;d++){
+    const ox=d===0?sx:d===1?0:d===2?tx:-tx, oy=d===0?0:d===1?sy:ty;
+    const start=Math.max(0,-ox), end=Math.min(w,w-ox), offset=oy*w+ox;
+    for (let y=0;y<h-oy;y++){
+      const here=kmx[y]*kmy[y],there=kmx[y+oy]*kmy[y+oy];
+      const a=.105*there/(here+there), b=.105*here/(here+there);
+      for (let i=y*w+start,limit=y*w+end;i<limit;i++){
+        const j=i+offset;
+        const flux=(plume[i]-plume[j])*(1-coreSupport[i])*(1-coreSupport[j]);
+        change[i]+=a*flux;
+        change[j]-=b*flux;
+      }
+    }
+  }
+  for(let i=0;i<n;i++){
+    const rate=change[i];
+    lift[i]+=rate;
+    if(rate<0) sink[i]-=rate*(.16+.41*cold[i]/(1+cold[i]));
+  }
+}
+
 // This pass reads only the old sounding. Partition at complete latitude
 // rows, retaining the global periodic donor domain, including both halos.
 export function plumeRows(f,dt,start,end){

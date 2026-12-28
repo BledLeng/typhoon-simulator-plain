@@ -58,6 +58,44 @@ export function pacificMonsoon(env, lon, lat, hours, season, strength, high) {
   };
 }
 
+// Propagating, finite-amplitude easterly disturbances. These are lower-layer
+// velocity and moisture anomalies, not a list of vortices to insert. The
+// convergent half of a wave travels with the trades; the trailing half dries.
+// Use integer zonal wave numbers so the fields join at the date line.
+export function tropicalWave(env, lon, lat, hours) {
+  const y=Math.abs(lat);
+  if(y<=2 || y>=29)return null;
+  const south=lat<0, sign=south?-1:1;
+  const {tropical}=circulationState(env,hours);
+  const belt=(a,b,c,d)=>smooth(a,b,lon)*(1-smooth(c,d,lon));
+  // The Pacific monsoon already supplies shear and confluence farther west.
+  const east=south?0:belt(176,219,253,280);
+  const atl=south?0:belt(263,284,339,356);
+  const indian=south?belt(28,47,96,130):belt(46,56,91,105);
+  const spcz=south?belt(92,120,182,225):0;
+  const weight=east+atl+indian+spcz;
+  if(!weight)return null;
+  const season=south?tropical.summerS:tropical.summerN;
+  const active=(east+atl+spcz+(south?indian:0))*(.12+.88*season)
+     +(south?0:indian*(.24+.76*tropical.shoulder));
+  const x=lon*RAD;
+  const tilt=spcz*Math.max(-3,Math.min(7,(lon-158)*.15));
+  const axis=9+3.6*season+tilt+1.8*Math.sin(5*x+tropical.ax)
+     +1.5*Math.sin(2*x-tropical.envelope);
+  const offset=(y-axis)/5.7;
+  if(Math.abs(offset)>2.8)return null;
+  const phase=12*x+tropical.fast+.8*Math.sin(3*x+tropical.slow)+.22*offset;
+  const pulse=Math.cos(phase), slope=Math.sin(phase);
+  const modulation=.82+.28*Math.sin(4*x+tropical.envelope)+.17*Math.cos(7*x-tropical.slow);
+  const a=active*modulation*Math.exp(-offset*offset)*smooth(2,7,y)*(1-smooth(23,29,y));
+  const core=Math.max(0,pulse);
+  // x east, y poleward. Both the cross-axis shear and the meridional
+  // component reverse their curl in the Southern Hemisphere.
+  return {u:a*(-10*offset*(.45+.65*pulse)-3.8*slope),
+          v:sign*a*(7.6*slope-5*offset*core),
+          convergence:a*core, moisture:a*(9*pulse+2*slope)};
+}
+
 export function circulationState(env, hours) {
   const old = cache.get(env);
   if (old?.hours === hours && old.revision === env.revision) return old;
@@ -132,7 +170,16 @@ export function circulationState(env, hours) {
     envelope: phase - days * (2 * Math.PI / 39),
     disturbance: phase * 3 + days * (2 * Math.PI / 5.2) + .78 * variability(3, 66),
   };
-  const state = { hours, revision: env.revision, ridges, poles, troughs, belts, monsoon };
+  const lateSummer=Math.cos(2*Math.PI*(day-237)/365);
+  const tropical={
+    summerN:smooth(-.65,.85,lateSummer), summerS:smooth(-.65,.85,-lateSummer),
+    shoulder:1-smooth(.3,.97,Math.abs(lateSummer)),
+    ax:phase+.85*variability(4,130),
+    fast:phase*4+days*(2*Math.PI/5.8)+.62*variability(5,104),
+    slow:phase+days*(2*Math.PI/14),
+    envelope:phase*2-days*(2*Math.PI/38)+.64*variability(6,108)
+  };
+  const state = { hours, revision: env.revision, ridges, poles, troughs, belts, monsoon, tropical };
   cache.set(env, state);
   return state;
 }

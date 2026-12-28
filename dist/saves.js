@@ -36,7 +36,14 @@ export function showSaves({game,started,view,sheet,body,msg,loaded}){
   async function refresh(){
     const slots=await listSaves();
     list.replaceChildren();
-    if(!slots.length)list.append(element('p',say('还没有存档','No saved simulations'),'empty'));
+    if(!slots.length){
+      const empty=element('div',null,'empty');
+      const symbol=document.querySelector('#manage-saves svg').cloneNode(true);
+      symbol.setAttribute('aria-hidden','true');
+      empty.append(symbol,element('strong',say('还没有存档','No saved simulations')),
+        element('span',say('进入地图后，返回这里保存进度。','Enter the map, then return here to save your progress.')));
+      list.append(empty);
+    }
     for(const slot of slots){
       const row=element('div',null,'mod-row');
       const desc=element('div');

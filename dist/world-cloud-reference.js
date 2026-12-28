@@ -3,7 +3,6 @@
 import {MoistAtmosphere} from './cloud-field.js?v=cold-towers-52';
 import {radiusOfMaximumWind, smooth} from './simulation.js?v=eye-42';
 import {unproject} from './map-math.js';
-import {bandAnomaly} from './eye-morphology.js?v=eye-42';
 import {longitudeNoiseAxis,addNoiseRow} from './noise-grid.js';
 import {visiblePixels} from './cloud-shadow.js?v=cloud-material-49';
 import {dayNightPixels} from './cloud-products.js?v=cold-towers-52';
@@ -54,7 +53,7 @@ export class CpuWorldObserver{
      const cx=(p.x+.5)*this.factor-.5,cy=(p.y+.5)*this.factor-.5;
      const row=clip(Math.round(cy),0,h-1),kx=v.kmx[row],ky=v.kmy[row],rx=Math.min(w/2,R/kx);
      const c=s.eyewallCycle, inner=c?.inner??1, outer=c?.strength||0, radius=c?.radius||0;
-     const spin=Math.sign(s.lat)||1, angle=s.rotation||0, amplitude=s.eyeBand||0;
+     const spin=Math.sign(s.lat)||1;
      const opened=smooth(.03,.56,s.eye||0);
      for(let y=Math.max(0,Math.floor(cy-R/ky));y<=Math.min(h-1,Math.ceil(cy+R/ky));y++)for(let x=Math.ceil(cx-rx);x<=Math.floor(cx+rx);x++){
        const i=y*w+((x%w+w)%w),dx=(x-cx)*kx,dy=(cy-y)*ky,r=Math.hypot(dx,dy);
@@ -62,7 +61,6 @@ export class CpuWorldObserver{
        const tx=dx/Math.max(.01,r),ty=dy/Math.max(.01,r);
        const px=(x+.5)/this.factor-.5,py=(y+.5)/this.factor-.5;
        const rh=f.sample(f.vapor,px,py)/(3.8*Math.exp(.059*f.sample(f.temperature,px,py)));
-       const band=amplitude>.01?bandAnomaly(r/rm,tx,ty,angle,spin,amplitude):0;
        const primary=Math.exp(-(((r-rm)/(1.35*rm))**2));
        const secondary=outer>0 && radius>0 ? outer*Math.exp(-(((r-radius)/(.32*radius))**2)) : 0;
        const peak=Math.min(r/rm,(rm/Math.max(r,rm))**.65)*(.65+.35*inner);
@@ -75,24 +73,29 @@ export class CpuWorldObserver{
          const gain=clip(Vel-.5*spin*(tx*dv-ty*du),0,Vel)*correction;
          u[i]-=gain*ty*spin;north[i]+=gain*tx*spin;
        }
-       const ascent=primary*inner*(1+.88*band)+.55*Math.max(0,band);
+       const ascent=primary*inner;
        const water=f.sample(this.column,px,py), active=f.sample(f.convection,px,py);
        const support=smooth(.015,.32,water)*(.34+.66*active/(active+.045));
        const plume=active/(active+.16);
        const q2=(r/rm)**2;
        const filled=s.wind*3.6*(.36*Math.exp(-.42*q2)+.40*Math.exp(-3.2*q2))*Math.sqrt(plume)*inner;
        const lift=filled*(1-opened)+Vel*(ascent*opened+secondary);
-       rise[i]+=.0032*lift*(s.organization||0)*support*smooth(.55,1,rh)*smooth(17,29,f.sample(this.surface,px,py));
+       let extra=.0032*lift*(s.organization||0)*support*smooth(.55,1,rh)*smooth(17,29,f.sample(this.surface,px,py));
        if(nest){
          const n=nest.point(this.lons[((x%w+w)%w)],v.lat[y]);
          const edge=Math.max(Math.abs((n.x+.5)/nest.width-.5),Math.abs((n.y+.5)/nest.height-.5))*2;
          if(edge<1){
            const overlap=1-smooth(.65,1,edge);
-           rise[i]+=(.075*plume*(1-opened)+.32*opened)*Math.max(0,nest.sample(nest.water,n.x,n.y)-water)*overlap*(1-smooth(.55*R,R,r));
+           const sx=38/nest.kmx[0],sy=38/nest.kmy[0];
+           const mean=.25*(nest.sample(nest.water,n.x+sx,n.y)+nest.sample(nest.water,n.x-sx,n.y)
+              +nest.sample(nest.water,n.x,n.y+sy)+nest.sample(nest.water,n.x,n.y-sy));
+           extra+=.09*active/(active+.045)*Math.max(0,nest.sample(nest.water,n.x,n.y)-mean)*overlap*(1-smooth(.55*R,R,r));
            if(nest.eyeWater)v.eyeWater[i]+=Math.max(0,nest.sample(nest.eyeWater,n.x,n.y))*overlap;
          }
        }
-       dry[i]+=(s.eye||0)*(1-.7*Math.max(0,band))*1.15*Math.exp(-((r/Math.max(5,rm*.80))**2));
+       const available=.29*Math.max(0,active);
+       rise[i]+=extra*available/(available+extra+.00001);
+       dry[i]+=(s.eye||0)*1.15*Math.exp(-((r/Math.max(5,rm*.80))**2));
      }
    }
  }

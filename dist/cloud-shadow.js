@@ -5,7 +5,15 @@ import {lowCloudVisibleAlpha} from './eye-low-cloud.js';
 
 const RAYS=[6,20,48], WEIGHTS=[.30,.52,.62];
 const FLOOR=.17, MIN_SUN=.015, FULL_SUN=.24;
-const STUDIO=[-.79,-.56,.25]; // east, south, up
+// The all-day visible product samples each longitude at 13:30 local
+// solar time. Polar winter still needs a usable daylight reference.
+const HOUR_ANGLE=Math.PI/8,MIN_DAY=.21;
+export function scanLight(sl,cl,sun){
+  const east=-Math.sin(HOUR_ANGLE)*sun.cosDecl,c=Math.cos(HOUR_ANGLE)*sun.cosDecl;
+  const south=sl*c-cl*sun.sinDecl,up=Math.max(MIN_DAY,sl*sun.sinDecl+cl*c);
+  const norm=Math.hypot(east,south,up);
+  return [east/norm,south/norm,up/norm];
+}
 // Thick cloud scatters light back into itself; thin veils take on more of
 // the sky tone. Shared by the GPU material and its CPU fallback.
 const MATERIAL={thin:.892,body:.075,diffuseWrap:.36,shadowThin:1.18,shadowFill:.22,coolShadow:.4,
@@ -36,12 +44,14 @@ function blockage(height,receiver,rise,distance){
   return ramp((height-receiver-distance*rise-.2)/2.6);
 }
 
-export const cloudShadowGLSL=`
+export const visibleOpacityGLSL=`
 float visibleOpacity(float w,float ice){
   float frozen=clamp(ice,0.,w);
   float tau=2.6*(w-frozen)+${glNum(ICE_EXTINCTION)}*frozen;
   return .35*(1.-exp(-tau))+.65*tau/(1.+tau);
-}
+}`;
+export const cloudShadowGLSL=`
+${visibleOpacityGLSL}
 float roof(vec2 wc,float trop){
   vec2 t=max(vec2(0.),wc);
   float top=min(trop,1.2+3.*t.x/(t.x+.6)+t.y/(t.y+.045)*(trop-3.));
@@ -99,7 +109,12 @@ vec4 visibleCloud(vec2 p,vec2 wc,vec3 sun,vec2 km,float trop,float a){
   vec3 lowLight=(vec3(.80,.825,.85)+.10*clamp(sun.z,0.,1.))*(1.-.60*lowShadow);
   return vec4(high*a+lowLight*lowAlpha+vec3(.07,.10,.14)*groundAlpha,a+lowAlpha+groundAlpha);
 }`;
-export const studioLightGLSL='vec3('+STUDIO.map(glNum).join(',')+')';
+export const scanLightGLSL=`
+vec3 scanLight(float sl,float cs,vec2 decl){
+  float c=decl.y*${Math.cos(HOUR_ANGLE).toFixed(8)};
+  return normalize(vec3(-decl.y*${Math.sin(HOUR_ANGLE).toFixed(8)},sl*c-cs*decl.x,
+      max(${glNum(MIN_DAY)},sl*decl.x+cs*c)));
+}`;
 
 function sample(v,w,h,x,y){
   x-=w*Math.floor(x/w);y=Math.max(0,Math.min(h-1,y));
@@ -126,7 +141,7 @@ export function visiblePixels(f,solar,cache){
   const roofKm=cache.roofKm??=new Float32Array(f.n),opacity=cache.opacity??=new Float32Array(f.n);
   const gx=cache.normalX??=new Float32Array(f.n),gy=cache.normalY??=new Float32Array(f.n);
   const valid=cache.water===water&&cache.time===f.time&&cache.revision===f.injectionRevision;
-  const sun=solar?solarPosition(f.time,f.seasonDay):null,pixels=new Uint8ClampedArray(f.n*4);
+  const sun=solarPosition(f.time,f.seasonDay),pixels=new Uint8ClampedArray(f.n*4);
   const sinHA=solar?(cache.sinHA??=new Float64Array(w)):null,cosHA=solar?(cache.cosHA??=new Float64Array(w)):null;
   if(solar)for(let x=0;x<w;x++){
     const ha=f.lon[x]*rad-sun.lon;sinHA[x]=Math.sin(ha);cosHA[x]=Math.cos(ha);
@@ -147,9 +162,9 @@ export function visiblePixels(f,solar,cache){
     }
     cache.water=water;cache.time=f.time;cache.revision=f.injectionRevision;
   }
-  const studioNorm=Math.hypot(...STUDIO),studio=STUDIO.map(x=>x/studioNorm);
   for(let y=0,i=0;y<h;y++){
     const sl=Math.sin(f.lat[y]*rad),cl=Math.cos(f.lat[y]*rad),kx=1/f.kmx[y],ky=1/f.kmy[y];
+    const studio=scanLight(sl,cl,sun);
     const fixedHorizontal=Math.hypot(studio[0],studio[1]);
     const fixed=solar?null:RAYS.map(d=>stencil(w,h,y,d*studio[0]/fixedHorizontal*kx,d*studio[1]/fixedHorizontal*ky));
     for(let x=0;x<w;x++,i++){

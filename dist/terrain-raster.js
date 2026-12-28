@@ -83,7 +83,14 @@ export class TerrainRaster {
       const first=Math.floor((this.anchor.x-half+Math.PI)/world);
       const last=Math.floor((this.anchor.x+half+Math.PI)/world);
       for(let i=first;i<=last;i++){
-        c.save();c.translate(i*world,0);c.clip(land,'evenodd');
+        c.save();c.translate(i*world,0);
+        if(snow.ocean){
+          c.drawImage(snow.ocean,-Math.PI,-edge,world,2*edge);
+          c.globalCompositeOperation='destination-out';
+          c.fill(land,'evenodd');
+          c.globalCompositeOperation='source-over';
+        }
+        c.clip(land,'evenodd');
         c.drawImage(snow,-Math.PI,-edge,world,2*edge);c.restore();
       }
       this.coverAnchor=this.anchor;this.snow=snow;this.version=snow.version;

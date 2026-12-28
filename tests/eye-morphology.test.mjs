@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Simulation, evolveEyewalls, radiusOfMaximumWind} from '../dist/simulation.js';
-import {bandAnomaly, eyeStructure, eyeStructureDetails} from '../dist/eye-morphology.js';
+import {eyeStructure, eyeStructureDetails} from '../dist/eye-morphology.js';
 import {MoistAtmosphere} from '../dist/cloud-field.js';
 
 const moist = {support:.82, convection:.9, humidity:85, shear:5};
@@ -15,7 +15,7 @@ function advance(s, hours, e=moist, dt=.25) {
 }
 
 test('curved-band organisation takes time, is not a clear-eye threshold and responds to ventilation',()=>{
-  const s=storm({wind:44,eye:.10,coreSymmetry:.50}), dry=structuredClone(s);
+  const s=storm({wind:44,eye:.10,coreSymmetry:.50,fieldBand:.95,fieldClosure:.28}), dry=structuredClone(s);
   advance(s,1);assert.ok(s.eyeBand>0 && eyeStructure(s)===null);
   advance(s,11);assert.equal(eyeStructure(s),'banding');assert.equal(s.eye,.10);
   advance(dry,24,{...moist,shear:26});assert.ok(!(dry.eyeBand>0));
@@ -27,30 +27,8 @@ test('curved-band organisation takes time, is not a clear-eye threshold and resp
   }
 });
 
-test('inner rainband is continuous, reverses winding by hemisphere and affects only the core',()=>{
-  const get=(r,az,spin)=>bandAnomaly(r,Math.cos(az),Math.sin(az),0,spin,.8);
-  for(const r of [.6,1,1.3,1.8,2.3]) {
-    const a=-4.4*Math.log(r);
-    assert.ok(get(r,a,1)>0);
-    assert.ok(Math.abs(get(r,a,1)-get(r,-a,-1))<1e-12);
-    assert.ok(Math.abs(get(r,a,1)+get(r,a+Math.PI,1))<1e-12);
-  }
-  assert.equal(get(.2,0,1),0);assert.equal(get(4,0,1),0);
-});
-
-test('a band modifies resolved moist ascent and condensate, not just the displayed label',()=>{
-  const s=storm({eye:.2,eyeBand:.88,rotation:0}), f=new MoistAtmosphere(117,96,96,null,{west:138,east:142,north:20,south:16});
-  const env=new Simulation(117).env;f.advance(0,env,[]);
-  f.vapor.set(f.temperature.map(t=>3.8*Math.exp(.059*t)));
-  const quiet={...s,eyeBand:0};f.flow([quiet]);const reference=f.lift.slice();f.flow([s]);
-  let higher=0, lower=0;
-  for(let i=0;i<f.n;i++){const d=f.lift[i]-reference[i];if(d>.005)higher++;if(d<-.005)lower++}
-  assert.ok(higher>4 && lower>4,'ascent concentrates in some sectors not an entire ring');
-  const control=new MoistAtmosphere(117,96,96,null,{west:138,east:142,north:20,south:16});
-  control.advance(0,env,[]);control.vapor.set(f.vapor);
-  for(let i=0;i<8;i++){f.advance(.125,env,[s]);control.advance(.125,env,[quiet])}
-  assert.ok(f.water.some((v,i)=>Math.abs(v-control.water[i])>.01));
-});
+// Wrapping geometry is diagnosed from heating and cannot force a vortex.
+// conditional-banding.test.mjs checks winding, shear and sector closure.
 
 test('two retained walls converge gradually into one; a failing inner wall instead undergoes classic replacement',()=>{
   const fused=storm(), classic=storm({coreSymmetry:.27});

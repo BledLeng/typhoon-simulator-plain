@@ -49,7 +49,8 @@ function snapshot(f,s,nest,hour,observer,queue,profiles,channels){
 }
 const size=frame=>frame.sky.byteLength+(frame.mesh?.data.byteLength||0)+(frame.ir?.samples.byteLength||0)
   +(frame.ir?.light?.byteLength||0)+(frame.ir?.aux?.pixels.byteLength||0)
-  +(frame.ir?.profiles?.length||0)*64*64*4;
+  +(frame.ir?.profiles?.reduce((n,p)=>n+p.data.byteLength+(p.ice?.byteLength||0)+(p.inner?.byteLength||0),0)||0)
+  +(frame.ir?.aux?.meshes?.reduce((n,m)=>n+(m.inner?.byteLength||0),0)||0);
 // Wall time, not model hours: even at 24 h/s there is time to open history.
 export const REPLAY_WINDOW = 10*60*1000;
 const retiredBudget = 96*1024*1024;

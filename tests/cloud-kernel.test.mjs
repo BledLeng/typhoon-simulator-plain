@@ -2,11 +2,44 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {loadCloudKernel} from '../dist/cloud-kernel.js';
-import {MoistAtmosphere} from '../dist/cloud-field.js';
+import {MoistAtmosphere,addArc} from '../dist/cloud-field.js';
 import {environment} from '../dist/simulation.js';
 import {CloudDetails} from '../dist/cloud-detail.js';
 
 await loadCloudKernel(await readFile(new URL('../dist/cloud-kernel.wasm',import.meta.url)));
+test('rapid parcel transport preserves radius and reverses in both hemispheres',()=>{
+  for(const turn of [-2.3,-1.1,.12,1.55,3.04]){
+    const xy=new Float32Array(4);
+    const x=19,y=-26;
+    addArc(xy,0,x,y,turn,0);
+    for(const sign of [-1,1]){
+      const i=sign>0?2:0;
+      const X=x-sign*turn*y+xy[i],Y=y+sign*turn*x+xy[i+1];
+      assert.ok(Math.abs(Math.hypot(X,Y)-Math.hypot(x,y))<1e-5);
+      assert.ok(Math.abs(X-(x*Math.cos(turn)-sign*y*Math.sin(turn)))<1e-5);
+      assert.ok(Math.abs(Y-(y*Math.cos(turn)+sign*x*Math.sin(turn)))<1e-5);
+    }
+  }
+});
+test('a moving grid cannot reuse a world kernel missing the arc scratch slot',()=>{
+  const parent=new MoistAtmosphere(11,48,32);
+  const nest=new MoistAtmosphere(11,48,32,null,{west:137,east:143,north:21,south:15},parent.kernel);
+  assert.notEqual(nest.kernel,parent.kernel);
+  assert.equal(nest.arcs,nest.kernel.arcs);
+  assert.equal(nest.arcs.length,4*nest.n);
+});
+
+test('rotating inflow has inverse radial scale factors in the predictor and corrector',()=>{
+  for(const inward of [-.08,.13,.43]){
+    const xy=new Float32Array(4),turn=-1.72,x=24,y=7;
+    addArc(xy,0,x,y,turn,inward);
+    for(const sign of [-1,1]){
+      const i=sign>0?2:0;
+      const X=x-sign*(turn*y+inward*x)+xy[i],Y=y+sign*(turn*x-inward*y)+xy[i+1];
+      assert.ok(Math.abs(Math.hypot(X,Y)-25*Math.exp(-sign*inward))<1e-5);
+    }
+  }
+});
 for(const periodic of [true,false])test(`compiled moist physics matches JS, periodic=${periodic}`,()=>{
   const bounds=periodic?undefined:{west:137,east:143,north:21,south:15};
   const land=Uint8Array.from({length:80*64},(_,i)=>i%3===0?1:0);
@@ -33,7 +66,7 @@ test('compiled state remains finite through fine-mesh movement, regridding and r
       assert.ok(mesh.kernel);
       for(const key of ['water','vapor','temperature','convection'])assert.ok(mesh[key].every(Number.isFinite),key);
       for(const scratch of mesh.regridBuffers??[]){
-        for(const key of ['convection','soilHeat','soilWater','eyeVapor','eyeWater']){
+        for(const key of ['convection','soilHeat','soilWater','eyeVapor','eyeWater','anvilIce','outflowTop']){
           const view=mesh[key];
           assert.ok(view.buffer!==scratch.buffer||view.byteOffset!==scratch.byteOffset,
             'moving nest may not overwrite donor '+key);

@@ -3,12 +3,16 @@ import {CloudArchive} from './cloud-archive.js';
 import {CloudDetails} from './cloud-detail.js?v=cold-towers-52';
 import {pressureRange} from './pressure-field.js';
 import {visibleChannels} from './cloud-sampling.js';
+import {SatelliteView} from './satellite-view.js';
+import {adoptParcels} from './cloud-parcels.js';
 import {precipitationField} from './precipitation.js';
 import {precipitationPixels} from './precipitation-renderer.js';
 import {packFields,resumeFields} from './field-checkpoint.js';
 import { MoistAtmosphere, FIELD_BOUNDS } from './cloud-field.js?v=cold-towers-52';
 import {winterTerrain} from './cold-surge.js';
 import {surfaceSnapshot,winterProbe} from './snow.js';
+import {windField,windPixels} from './wind-field.js';
+import {drawWindNests} from './wind-view.js';
 import { mapLabel } from './map-cartography.js';
 import { systemLabel, isHighLatitudeSystem, visibleSystem, toKnots, destination } from './simulation.js?v=eye-42';
 import { circulationState, polarBoundary } from './circulation.js';
@@ -33,6 +37,9 @@ export class CloudRenderer {
     this.replayRates=new Map();
     const width = 640, height = 512;
     const land = makeLandMask(width, height, FIELD_BOUNDS);
+    // The worker owns and detaches land.buffer. Retain one byte per cell
+    // to separate snow and pack ice before clipping the vector coastline.
+    this.surfaceLand=land.slice();
     const local=()=>{
       this.worker?.terminate();this.worker=null;
       this.pending=false;this.revision=null;
@@ -90,12 +97,44 @@ export class CloudRenderer {
   // Only the non-optical path allocates a separate image. The normal
   // satellite bitmap is borrowed, never transferred or closed by the globe.
   async withGlobeFrame(upload){
-    const {current,layer}=this.presentation;
-    if(layer==='cloud' && current)return upload(current);
-    const sky=this.cpuSky;
-    const image=this.worker ? await this.request({type:'globe'}) :
-      new ImageData(new Uint8ClampedArray(sky.pixels('cloud')),sky.width,sky.height);
-    try{upload(image)}finally{image.close?.()}
+    const p=this.presentation,sky=this.cpuSky,borrow=p.layer==='cloud'&&p.current;
+    const {image,channels}=borrow ? {image:p.current,channels:p.channels} :
+      this.worker ? await this.request({type:'globe'}) : {
+        image:new ImageData(new Uint8ClampedArray(sky.pixels('cloud')),sky.width,sky.height),
+        channels:visibleChannels(this.fallback,this.details,this.simulation.systems)};
+    // Bake one paused, georeferenced exposure using the same optical pass
+    // as the map. The shader then samples it on the curved surface; a
+    // transition or resize never re-runs the cloud solver or light pass.
+    const stage=document.createElement('canvas');
+    const size=matchMedia('(pointer:coarse)').matches?1280:1920;
+    stage.width=size;stage.height=Math.round(size*.99672);
+    const g=stage.getContext('2d'),h=stage.height;
+    try{
+      if(this.snowCanvas){
+        g.drawImage(this.snowCanvas.ocean,0,0,size,h);
+        g.drawImage(this.snowCanvas,0,0,size,h);
+      }
+      let lit=false;
+      if(channels&&!p.disabled)try{
+        p.detail??=new SatelliteView(channels.seed);
+        p.detail.draw(g,{previous:image,current:image,prior:channels,channels,alpha:1,layer:'cloud'},
+          {a:{x:0,y:0},b:{x:size,y:h}},size,h,1);
+        lit=true;
+      }catch(e){console.warn('Globe optical fallback:',String(e))}
+      if(!lit){
+        let layer=image;
+        if(image instanceof ImageData){
+          layer=document.createElement('canvas');layer.width=image.width;layer.height=image.height;
+          layer.getContext('2d').putImageData(image,0,0);
+        }
+        g.drawImage(layer,0,0,size,h);
+      }
+      stage.dataset.optics=lit?'satellite':'optical';
+      upload(stage);
+    }finally{
+      if(!borrow)image.close?.();
+      stage.width=stage.height=1;
+    }
   }
   async checkpoint(){
     await this.flush();
@@ -125,6 +164,7 @@ export class CloudRenderer {
   }
   accept(data) {
     this.pending = false;
+    if(data.spectrum){adoptParcels(this.simulation.seed,data.spectrum);delete data.spectrum;}
     if(this.worker&&this.lastHours<0)this.worker.onerror=event=>this.fail(event.message);
     if (data.error) { this.fail(data.error); return; }
     if (data.inspectionOnly) { this.inspection = data.inspection; this.invalidate(); return; }
@@ -144,13 +184,19 @@ export class CloudRenderer {
         canvas.width=width;canvas.height=height;
         this.snowImage=canvas.getContext('2d').createImageData(width,height);
         new Uint32Array(this.snowImage.data.buffer).fill(0x00ffeddb);
+        const ocean=canvas.ocean=document.createElement('canvas');
+        ocean.width=width;ocean.height=height;
+        this.iceImage=ocean.getContext('2d').createImageData(width,height);
+        new Uint32Array(this.iceImage.data.buffer).fill(0x00f5dabe);
       }
-      const rgba=this.snowImage.data;
-      for(let i=0;i<cover.length;i++)rgba[4*i+3]=cover[i]*.86;
+      const rgba=this.snowImage.data, sea=this.iceImage.data;
+      for(let i=0;i<cover.length;i++)(this.surfaceLand[i]?rgba:sea)[4*i+3]=cover[i]*.86;
+      this.snowCanvas.ocean.getContext('2d').putImageData(this.iceImage,0,0);
       this.snowCanvas.getContext('2d').putImageData(this.snowImage,0,0);
       this.snowCanvas.version=this.frameCount;
     }
     this.rain=data.rain;
+    this.wind=data.wind;
     this.winter=data.winter;
     this.scalar=data.scalar;
     this.lastHours = data.hours; this.lastLayer = data.layer;
@@ -176,6 +222,8 @@ export class CloudRenderer {
         s.fieldCoreSymmetry = d.coreResolved ? d.coreSymmetry : null;
         s.fieldCoreCloud = d.coreResolved ? d.coreCloud : null;
         s.fieldHeating = d.coreResolved ? d.coreHeating : null;
+        s.fieldClosure = d.coreResolved ? d.coreClosure : null;
+        s.fieldBand = d.coreResolved ? d.coreBand : null;
       }
     }
     const current=!!data.candidates?.length&&this.revision===cloudSolutionKey(this.simulation,this.layer);
@@ -249,11 +297,12 @@ export class CloudRenderer {
         const rain=this.layer==='precipitation'?precipitationField(f,details.patches):null;
         const sky=cloud||rain?this.cpuSky:f;
         const scalar=f.scalarProbe(this.layer);
-        const pixels=rain?precipitationPixels(sky.view,rain):sky.pixels(this.layer,1,undefined,scalar);
+        const wind=this.layer==='wind'?windField(f,details.patches,data.systems,!steps):null;
+        const pixels=wind?windPixels(wind):rain?precipitationPixels(sky.view,rain):sky.pixels(this.layer,1,undefined,scalar);
         const channels=this.layer==='cloud'||this.layer==='day-night'?visibleChannels(f,details,data.systems):null;
         const candidates=f.time-this.lastCandidates>=6?f.candidates(data.systems):[];
         if(f.time-this.lastCandidates>=6)this.lastCandidates=f.time;
-        this.accept({channels,rain,scalar,candidates,surface:surfaceSnapshot(f),winter:winterProbe(f,this.layer),
+        this.accept({channels,rain,wind,scalar,candidates,surface:surfaceSnapshot(f),winter:winterProbe(f,this.layer),
           width:sky.width,height:sky.height,buffer:pixels.buffer,hours:data.hours,fieldHours:f.time,seasonDay:f.seasonDay,
           pressureRange:this.layer==='pressure'?pressureRange(data.systems):null,
           diagnostics:details.diagnostics(data.systems),inspection:f.inspect(this.probe),layer:this.layer});
@@ -293,6 +342,7 @@ export class CloudRenderer {
         worlds.push({ a, b });
       }
       if(this.lastLayer!=='snow')this.presentation.draw(context, worlds, width, height);
+      if(this.lastLayer==='wind')drawWindNests(context,this.wind,worlds);
     }
     drawCartography?.();
     if (this.hideInfo) return;

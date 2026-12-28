@@ -17,7 +17,7 @@
 
 `taiwan-elevation.i16`：512×768 的有符号 16 位米制 DEM，来自 Mapzen / Tilezen Terrarium zoom 7 的六个原始瓦片（x=106–107，y=54–56），约 1.1km 格距。用于补充 `elevation.i16` 全球约 20km 地形。边缘平滑过渡到全球数据，不替换海岸线，不把栅格高程当作精确山峰高度或完整三维流场。
 
-`taiwan-elevation.json` 记录瓦片、下载日期和 SHA-256；重建时生成器会下载并缓存原始 PNG 到 `data-source/taiwan-terrain/`。生成器：`tools/build-taiwan-terrain.mjs`。来源说明及署名：[AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)、[Tilezen 数据归属](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。
+`taiwan-elevation.json` 记录瓦片、下载日期和 SHA-256；原始 PNG 位于源码的 `data-source/taiwan-terrain/`。生成器：`tools/build-taiwan-terrain.mjs`。来源说明及署名：[AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)、[Tilezen 数据归属](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。
 
 ## 来源与授权
 

@@ -1,0 +1,65 @@
+/* Event editing is a map tool: the target is spatial, not a web form. */
+#environment-editor .environment-scroll {padding:3px 9px 10px;scroll-padding-block:6px}
+#env-page-2 {display:grid;gap:8px}
+.event-kinds {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.event-kinds button {display:flex;align-items:center;gap:7px;min-height:44px;padding:6px 10px;
+  border-radius:17px;background:var(--tile);font-size:13px;text-align:left;line-height:1.15}
+.event-kinds button svg {color:var(--accent);width:19px;height:19px;flex:none}
+.event-kinds button[aria-pressed=true],#start-event {background:var(--action);color:white}
+.event-kinds button[aria-pressed=true] svg {color:inherit}
+#event-picker {position:absolute;inset:0;z-index:8;pointer-events:none}
+#event-picker>.surface {position:absolute;display:flex;align-items:center;justify-content:space-between;
+  inset:var(--top) auto auto 50%;transform:translateX(-50%);padding:4px;
+  min-width:min(325px,calc(100% - var(--left) - var(--right)));pointer-events:auto;
+  background:var(--popover);font-size:12px;font-weight:600;text-align:center;border-radius:26px}
+#event-picker output {display:block;color:var(--muted);font-size:11px;min-width:125px;font-variant-numeric:tabular-nums}
+#event-picker button {height:44px;color:var(--accent);padding:0 11px;font-weight:600}
+#event-picker #pick-center {background:var(--action);color:white}
+#event-picker>svg {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:46px;
+  height:46px;stroke:white;stroke-width:1.6;fill:none;filter:drop-shadow(0 1px 2px #00142e)}
+.picking-event :is(#open-home,#find,#products,#overlay-tools,#rain-probe,#satellite-scale,.simulation-clock){visibility:hidden}
+.picking-event #map {cursor:crosshair}
+.inset-group {background:var(--tile);border-radius:19px;overflow:hidden}
+.event-site #pick-event {display:flex;gap:6px;align-items:center;min-height:44px;border-radius:0;
+  width:100%;padding:6px 10px;font-size:13px;font-weight:570;color:var(--accent)}
+.event-site svg {width:18px;height:18px;flex:none}
+.event-site #pick-event b {margin-left:auto;font-size:12px;font-weight:510;color:var(--label)}
+.event-site svg:last-child {width:14px;height:14px}
+.event-coords {display:flex;gap:8px;padding:0 6px 6px}
+.event-coords label {border-radius:13px;display:flex;align-items:center;gap:4px;background:var(--subtle);
+  font-size:12px;min-width:0;flex:1;padding:0 9px;color:var(--muted)}
+.event-coords input {background:transparent;color:var(--label);min-width:0;width:0;flex:1;text-align:right;
+  border:0;min-height:40px;font-size:14px;padding:0;border-radius:0;appearance:textfield}
+.event-coords input::-webkit-inner-spin-button {appearance:none}
+.event-coords label:focus-within {box-shadow:inset 0 0 0 2px var(--action)}
+.event-coords label:has(:invalid) {box-shadow:inset 0 0 0 2px #c33329}
+.event-params {padding:3px 12px}
+.event-adjust {display:grid;grid-template-columns:1fr auto;align-items:center;line-height:1.15;
+  column-gap:4px;font-size:13px;font-weight:560;padding-top:6px}
+.event-adjust output {color:var(--accent);font-weight:600;text-align:right}
+.event-adjust .range-slot {grid-column:1/-1}
+.event-adjust input[type=range] {margin:0;min-height:32px}
+#start-event {width:100%;min-height:44px;font-size:15px;font-weight:600}
+.event-status {display:flex;align-items:center;justify-content:space-between;padding-inline:8px}
+#environment-editor .event-status #clear-events {width:auto;padding:4px 6px;min-height:34px;
+  font-size:12px;color:#b12319;background:none}
+#environment-editor #active-events {margin:0;padding:9px 12px;font-size:12px}
+#active-events>div {display:grid;align-items:center;padding-block:4px;grid-template-columns:1fr auto}
+#active-events>div+div {border-top:1px solid var(--line)}
+#active-events strong {color:var(--label);font-weight:570;font-size:13px}
+#active-events small {font-size:11px}
+#active-events button {grid-area:1/2/3/3;color:#b12319;min-height:40px}
+#natural-events {color:var(--muted);line-height:1.6;font-size:12px;padding-inline:8px}
+#natural-events:empty {display:none}
+@media(pointer:coarse){
+  .event-coords input {font-size:16px;min-height:44px}
+  .event-adjust .range-slot {min-height:44px;margin-block:-4px}
+  .event-adjust input[type=range] {min-height:44px}
+  #environment-editor .event-status #clear-events,#active-events button {min-height:44px}
+}
+@media(max-width:380px){
+  .event-kinds button {font-size:12px;gap:4px;padding-inline:7px}
+  .event-coords label {font-size:11px;padding-inline:6px}
+  .event-site #pick-event {gap:4px;font-size:12px}
+  #event-picker button {padding-inline:8px}
+}

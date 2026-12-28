@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(import.meta.url)('playwright');
-const apk=process.argv[2]||'android/dist/Circling-1.0.9.apk';
+const apk=process.argv[2]||'android/dist/Circling-1.0.17.apk';
 const origin='https://appassets.androidplatform.net';
 const files=new Set(execFileSync('unzip',['-Z1',apk],{encoding:'utf8'}).split('\n'));
 // The standalone engine needs its native code and memory-mappable Chromium data.
@@ -54,6 +54,29 @@ try{
   await p.goto(origin+'/index.html?lang=zh');
   await p.waitForFunction(()=>!!window.circlingBack&&document.querySelector('#map').dataset.ready);
   await size(390,844);await shot('home');
+  // Checking the final frame misses autofocus scrolling while the sheet enters.
+  const settingsStayPut=async trigger=>{
+    await p.evaluate(selector=>{
+      const node=document.querySelector(selector), top=node.getBoundingClientRect().top;
+      window.settingsDrift=0;
+      const sample=()=>{
+        window.settingsDrift=Math.max(window.settingsDrift,Math.abs(scrollY),
+          Math.abs(node.getBoundingClientRect().top-top));
+        window.settingsFrame=requestAnimationFrame(sample);
+      };
+      sample();
+    },trigger);
+    await p.tap(trigger);
+    await p.waitForSelector('#preferences[open] .dismiss:focus');
+    await settle();
+    await back();
+    assert.ok(await p.isHidden('#preferences'));
+    assert.equal(await p.evaluate(()=>{
+      cancelAnimationFrame(window.settingsFrame);
+      return window.settingsDrift;
+    }),0,trigger+' moved the viewport while presenting settings');
+  };
+  await settingsStayPut('#start-preferences');
   assert.equal((await p.innerText('#buy-coffee')).trim(),'请我喝杯咖啡');
   await p.tap('#buy-coffee');await shot('coffee');
   assert.equal(await p.innerText('#studio-title'),'请我喝杯咖啡');
@@ -79,6 +102,7 @@ try{
   const frozen=await hours();
   const camera=()=>p.getAttribute('#map','data-view');
   await shot('map');
+  await settingsStayPut('#open-settings');
   const tap=()=>p.touchscreen.tap(163,418);
   const before=await camera();
   await tap();await tap();await settle();
@@ -139,6 +163,21 @@ await p.tap('#environment-edit-toggle');await p.tap('#tab-2');await shot('settin
     assert.equal(await p.evaluate(()=>window.scrollY),0);
     await back();assert.ok(await p.isVisible('#search'));
     await setIME(0);await back();
+    assert.deepEqual(await screen(),before);
+    await p.tap('#environment-edit-toggle');await settle();
+    await p.tap('#tab-2');await p.tap('#pick-event');await settle();
+    assert.ok(await p.isVisible('#event-picker'));
+    await p.tap('#pick-center');await settle();
+    await p.tap('#event-lat');await setIME(ime);await p.fill('#event-lat','-52.5');
+    await shot('weather-ime-'+w);await settle();
+    const coord=await p.locator('#event-lat').boundingBox();
+    assert.ok(coord.y>=top&&coord.y+coord.height<h-ime+1,JSON.stringify(coord));
+    assert.deepEqual(await screen(),before);
+    await back();await setIME(0);await settle();
+    await p.fill('#event-lon','-71.5');
+    await p.tap('#start-event');await settle();
+    assert.match(await p.innerText('#active-events'),/52\.5°S\s*71\.5°W/);
+    await p.tap('#clear-events');await back();
     assert.deepEqual(await screen(),before);
   }
   assert.equal(await hours(),frozen);
