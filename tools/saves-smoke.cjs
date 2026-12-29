@@ -41,7 +41,7 @@ const assert=require('node:assert/strict');
     assert.equal(await p.textContent('#actual-rate'),'Paused');
     assert.equal(await p.getAttribute('main','data-cloud-layer'),'ir-ott');
     assert.equal((await find()).split(' · ')[0],title.split(' · ')[0]);
-    await p.click('#storm-mods button');
+    await p.click('#storm-mods button');await p.click('#studio.plugin-picker [data-engine="satellite"]');
     await p.waitForSelector('#obs-time');
     assert.ok(Number(await p.getAttribute('#obs-time','max'))>=4);
     await click('studio-close');await click('close-panel');await click('pause');

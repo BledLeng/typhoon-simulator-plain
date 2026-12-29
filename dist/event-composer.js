@@ -1,9 +1,9 @@
 import {t,say,bindMarkup} from './i18n.js';
-import {ENV_EVENTS,startEnvironmentEvent} from './environment-config.js?v=global-39';
+import {ENV_EVENTS,startEnvironmentEvent,eventState} from './environment-config.js?v=global-39';
 import {destination} from './simulation.js?v=eye-42';
 import {drawWrappedContour} from './wind-contour.js';
 import {normalizeLongitude} from './map-math.js';
-import {outbreaks,winterTerrain} from './cold-surge.js';
+import {outbreaks,winterTerrain,coldState} from './cold-surge.js';
 
 const icon=d=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+d+'"/></svg>';
 const glyphs={
@@ -17,8 +17,7 @@ const fmt=(x,y)=>Math.abs(y).toFixed(1)+'°'+(y<0?'S':'N')+'  '+Math.abs(normali
 const settings=[
   ['drop','降温幅度',1,50,1,'°C',12],
   ['strength','事件强度',.25,3,.25,'×',1],
-  ['radius','影响半径',250,2600,50,'km',1200],
-  ['duration','持续时间',6,168,6,'h',48]
+  ['radius','影响半径',250,2600,50,'km',1200]
 ];
 const inputs=([id,name,min,max,step,unit,initial])=>`<label class="event-adjust" data-param="${id}">
   <span>${name}</span><output for="event-${id}"></output>
@@ -129,7 +128,7 @@ export class EventComposer{
       return;
     }
     for(const e of sources){
-      if(hours>=e.start && hours<e.start+e.duration && (editing||products[e.type]===w.clouds.layer))draw(e,false);
+      if((editing||products[e.type]===w.clouds.layer)&&eventState(env,e,hours,winterTerrain(w.sim.elevation)).active)draw(e,false);
     }
   }
   move(){
@@ -180,7 +179,7 @@ export class EventComposer{
     if(!this.lat.reportValidity()||!this.lon.reportValidity())return;
     const params=Object.fromEntries(this.inputs.map(({key,input})=>[key,input.valueAsNumber]));
     const ok=startEnvironmentEvent(sim.env,this.type,sim.hours,{lon:this.lon.valueAsNumber,lat:this.lat.valueAsNumber,
-      radius:params.radius,duration:params.duration,drop:params.drop,intensity:params.strength});
+      radius:params.radius,drop:params.drop,intensity:params.strength},winterTerrain(sim.elevation));
     if(!ok){this.weather.notify(t('最多同时设置 6 个事件'));return}
     // The active-event row is the confirmation, including for screen readers.
     this.editor.sync();
@@ -202,11 +201,14 @@ export class EventComposer{
     const list=this.$('#active-events');
     list.replaceChildren();
     (env.events||[]).forEach((e,index)=>{
-      const left=Math.ceil(e.start+e.duration-hours);
-      if(left<=0||!Object.hasOwn(ENV_EVENTS,e.type))return;
+      if(!Object.hasOwn(ENV_EVENTS,e.type))return;
+      const state=eventState(env,e,hours,winterTerrain(w.sim.elevation));
+      if(!state.active)return;
       const row=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('small');
-      name.textContent=t(ENV_EVENTS[e.type])+' · '+(e.drop?'−'+e.drop+' °C':e.intensity+'×');
-      detail.textContent=fmt(e.lon,e.lat)+' · '+say('剩余 '+left+' 小时',left+' h left');
+      const reading=e.type==='cold'?'−'+state.remaining.toFixed(1)+' °C':state.remaining.toFixed(2)+'×';
+      const phase=state.remaining<(e.type==='cold'?.05:.005)?(hours-e.start<1?say('形成中','Forming'):say('消散中','Dissipating')):reading;
+      name.textContent=t(ENV_EVENTS[e.type])+' · '+phase;
+      detail.textContent=fmt(e.lon,e.lat)+' · '+say('自然消散','Natural decay');
       const end=document.createElement('button');
       end.textContent=say('结束','End');end.dataset.index=index;
       end.setAttribute('aria-label',end.textContent+' '+name.textContent+' '+detail.textContent);
@@ -214,7 +216,7 @@ export class EventComposer{
     });
     this.$('#clear-events').disabled=!list.childElementCount;
     if(!list.childElementCount)list.textContent=say('没有手动事件','No custom events');
-    const waves=outbreaks(env,hours,winterTerrain(w.sim.elevation)).filter(e=>!e.manual&&e.start<=hours&&hours<e.start+e.duration);
+    const waves=outbreaks(env,hours,winterTerrain(w.sim.elevation)).filter(e=>!e.manual&&coldState(e,hours).active);
     this.$('#natural-events').textContent=waves.length?say('自然冷源 · ','Active cold sources · ')+waves.map(e=>fmt(e.lon,e.lat)).join(' / '):'';
   }
 }

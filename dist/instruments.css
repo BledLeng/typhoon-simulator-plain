@@ -88,7 +88,7 @@
 #time-reveal #sim-calendar::after {content:'';display:inline-block;width:5px;height:5px;
   border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(-135deg);margin:0 2px 0 7px}
 #time-reveal[aria-expanded=true] #sim-calendar::after {transform:translateY(-2px) rotate(45deg)}
-.clock-info {flex:none;width:145px}
+.clock-info {flex:none;width:145px;min-height:44px}
 @media(min-width:761px) and (min-height:591px) {
   .simulation-clock:has(#schedule:not([hidden])) {width:394px;flex-wrap:wrap;gap:0 10px}
   .simulation-clock #schedule {width:100%;flex:auto;order:4;margin:6px 2px 0;padding-inline:12px}

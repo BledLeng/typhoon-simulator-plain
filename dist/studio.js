@@ -119,8 +119,12 @@ function offerExport(plates,rate,stop,oneFrame){
   return {saveImage:still,animation:loop};
 }
 function pluginActions(run){
-  return Array.from(lib?.items.values()||[],mod=>btn(mod.id==='circling.satellite'
-    ?say('卫星云图','Satellite imagery'):display(mod),()=>run(mod)));
+  const incline={engine:'incline',name:'2.5D 视角',nameEn:'2.5D view'};
+  return [...lib?.items.values()||[],incline].map(mod=>{
+    const b=btn(mod.id==='circling.satellite'?say('卫星云图','Satellite imagery'):display(mod),()=>run(mod));
+    b.dataset.engine=mod.engine;
+    return b;
+  });
 }
 {
   const menu=actions;
@@ -154,8 +158,8 @@ export function stormActions(s){
   inspected=id;
   const list=id==null?[]:pluginActions(mod=>openPlate(mod,id));
   if(list.length>1){
-    entry.replaceChildren(btn(say('插件','Plugins')+' · '+list.length,()=>{
-      showSheet(say('选择插件','Choose a plugin'),'plugin-picker');
+    entry.replaceChildren(btn(say('气旋观测','Observations'),()=>{
+      showSheet(say('气旋观测','Observations'),'plugin-picker');
       body.append(...list);
       sync();
     }));
@@ -207,9 +211,10 @@ else {
   openHome();
   if(initialTap)$('play-game').click();
 }
-const ready=fetch(new URL('./official-satellite.tmod',import.meta.url))
-  .then(r=>r.text()).then(text=>{
-    lib=new Mods(parseMod(text));inspected=undefined;sync();
+const official=file=>fetch(new URL('./'+file+'.tmod',import.meta.url)).then(r=>r.text()).then(parseMod);
+const ready=Promise.all([official('official-satellite'),official('official-warm-core')])
+  .then(items=>{
+    lib=new Mods(...items);inspected=undefined;sync();
   }).catch(()=>msg(say('插件目录不可用，请重新加载。','Cannot load plugins. Reload to retry.')));
 function changed(ok,text){
   inspected=undefined;sync();
@@ -226,7 +231,7 @@ function manager(){
     const row=document.createElement('div');row.className='mod-row';
     const desc=document.createElement('div'),title=document.createElement('strong'),source=document.createElement('small');
     title.textContent=display(mod);
-    source.textContent=mod===lib.official?say('Circling 官方 · 卫星云图','Official · Circling'):mod.id;
+    source.textContent=lib.catalog.has(mod.id)?say('Circling 官方','Official · Circling'):mod.id;
     const mark=document.createElement('span');
     mark.className='plugin-icon';mark.setAttribute('aria-hidden','true');
     desc.append(mark,title,source);
@@ -241,11 +246,11 @@ function manager(){
     body.append(row);
   }
   menu.append(btn(say('添加插件','Add plugin'),()=>file.click(),'primary'));
-  if(!lib.items.has(lib.official.id))menu.append(btn(say('恢复官方插件','Restore official plugin'),()=>{
-    try{changed(lib.add(lib.official),say('已恢复。','Restored.'))}catch{msg(say('插件已满。','Plugin limit reached.'))}
+  for(const item of lib.catalog.values())if(!lib.items.has(item.id))menu.append(btn(say('恢复 · ','Restore · ')+display(item),()=>{
+    try{changed(lib.add(item),say('已恢复。','Restored.'))}catch{msg(say('插件已满。','Plugin limit reached.'))}
   }));
   const info=document.createElement('small');
-  info.textContent=say('支持 .tmod 卫星图插件，仅在此设备保存。','Supports .tmod satellite plugins. Saved on this device.');
+  info.textContent=say('支持卫星云图及暖心分析 .tmod 插件，仅保存在此设备。','Satellite and warm-core .tmod plugins are saved on this device.');
   body.append(info);
 }
 $('manage-mods').onclick=async()=>{
@@ -331,9 +336,19 @@ async function openPlate(mod,id,history=null){
   if(history)active?.abort();
   active=new AbortController();
   const {signal}=active;
-  showSheet(display(mod),'plates');sync();
+  const analysis=mod.engine!=='satellite';
+  showSheet(display(mod),analysis?'observatory '+mod.engine:'plates');sync();
   msg(say('已暂停 · 正在读取云场…','Paused · Reading observations…'));
   try{
+    if(analysis){
+      const [{observe},frames]=await Promise.all([
+        import('./observatory.js'),history?.frames??game.clouds.observations(s,false,mod.engine)
+      ]);
+      if(signal.aborted)return;
+      await observe({mod,s,frames,index:history?.index??frames.length-1,signal,body,paths,save,msg,share,actions,sliders,
+        title:$('studio-title'),onShare:fn=>{exportSheet=fn}});
+      return;
+    }
     const [{Plates,suggested},observations]=await Promise.all([import('./plates.js'),history?.frames??game.clouds.observations(s)]);
     if(signal.aborted)return;
     // Fast cloud-top evolution in the first hours needs a shorter step.

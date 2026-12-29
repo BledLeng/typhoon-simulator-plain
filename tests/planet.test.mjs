@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {environment,sampleEnvironment,Simulation} from '../dist/simulation.js';
 import {monthlyClimate} from '../dist/basin-climate.js';
 import {outbreaks,coldAt} from '../dist/cold-surge.js';
-import {setEnvironmentValue,startEnvironmentEvent,environmentEventEffects} from '../dist/environment-config.js';
+import {setEnvironmentValue,startEnvironmentEvent,environmentEventEffects,dissipateEvents,eventState} from '../dist/environment-config.js';
 import {MoistAtmosphere} from '../dist/cloud-field.js';
 import {concentration,iceVolume,initialPack,evolveIce,LIQUIDUS,iceSkin} from '../dist/sea-ice.js';
 import {coverBytes,winterProbe} from '../dist/snow.js';
@@ -29,28 +29,46 @@ test('air climatology retains a continental winter, a seasonal reversal, and no 
   assert.ok(monthlyClimate(144,14,15).ice<.01);
 });
 
-test('local events respect a chosen location, radius, duration and the dateline',()=>{
+test('local events lose strength locally across the dateline without an expiry time',()=>{
   const env={...environment(90),polarStrength:0};
   const point={lon:179,lat:-53,radius:1000,duration:60,drop:27,intensity:1.5};
   assert.equal(startEnvironmentEvent(env,'cold',0,{...point,lon:NaN}),false);
   assert.ok(startEnvironmentEvent(env,'cold',0,point));
   const waves=outbreaks(env,15);
   const pulse=(x,y,h=15)=>coldAt(waves,x,y,h);
-  assert.equal(pulse(179,-53).drop,27);
+  assert.ok(!('duration' in env.events[0]));
+  assert.equal(pulse(179,-53,waves[0].rise).drop,27);
   assert.ok(pulse(179,-53).v>0);
-  assert.ok(pulse(-179,-53).drop>25);
+  assert.ok(pulse(-179,-53).drop>pulse(179,-53).drop*.91);
   assert.equal(pulse(-30,-53).drop,0);
   assert.equal(pulse(179,-53,0).drop,0);
-  assert.equal(pulse(179,-53,60).drop,0);
+  assert.ok(pulse(179,-53,59).drop>pulse(179,-53,60).drop && pulse(179,-53,61).drop>0);
+  assert.equal(pulse(179,-53,500).drop,0);
+  assert.ok(eventState(env,env.events[0],100).remaining>pulse(179,-53,100).drop);
   assert.ok(pulse(179,-44,42).drop>pulse(179,-44,6).drop);
   for(const type of ['moist','shear','monsoon']){
     assert.ok(startEnvironmentEvent(env,type,0,point));
-    assert.equal(environmentEventEffects(env,179,-53,12)[type],1.5);
-    assert.ok(environmentEventEffects(env,-179,-53,12)[type]>1.4);
+    const near=environmentEventEffects(env,179,-53,12)[type];
+    assert.ok(near>0 && near<1.5);
+    assert.ok(environmentEventEffects(env,-179,-53,12)[type]>near*.9);
     assert.ok(environmentEventEffects(env,48,-53,12)[type]<.001);
-    assert.equal(environmentEventEffects(env,179,-53,60)[type],0);
+    assert.ok(environmentEventEffects(env,179,-53,60)[type]>0);
+    assert.equal(environmentEventEffects(env,179,-53,750)[type],0);
   }
   assert.ok(environmentEventEffects(env,179,-53,12).u>0);
+  dissipateEvents(env,750);assert.equal(env.events.length,0);
+});
+
+test('a cold pool loses more heat deficit over warm ocean than winter land; legacy timers are ignored',()=>{
+  const env={...environment(90),polarStrength:0,seasonDay:14};
+  for(const [lon,lat] of [[122,53],[140,16]])startEnvironmentEvent(env,'cold',0,{lon,lat,radius:1000,drop:27});
+  const waves=outbreaks(env,60);
+  const r=(lon,lat,h=60)=>coldAt(waves,lon,lat,h).drop;
+  assert.ok(r(122,53)>2*r(140,16)&&r(140,16)>0);
+  const legacy=structuredClone(env);legacy.events[0].duration=6;
+  assert.equal(coldAt(outbreaks(legacy,60),122,53,60).drop,r(122,53));
+  const late=outbreaks(env,144);
+  assert.equal(coldAt(late,122,53,144).drop,r(122,53,144));
 });
 
 test('a frozen ocean loses vapor and heat, not the underlying liquid boundary',()=>{

@@ -1,3 +1,4 @@
+import {StormLight} from './thunder.js';
 import {say,t,stormText} from './i18n.js';
 import {CloudArchive} from './cloud-archive.js';
 import {CloudDetails} from './cloud-detail.js?v=cold-towers-52';
@@ -26,6 +27,7 @@ import { CpuWorldObserver } from './world-cloud-reference.js?v=cold-towers-52';
 import {solarPosition,TerminatorLine} from './day-night.js?v=global-39';
 
 export class CloudRenderer {
+  thunder=new StormLight();
   constructor(invalidate, simulation, makeLandMask, checkpoint, collect) {
     this.invalidate = invalidate; this.simulation = simulation; this.layer = 'cloud';
     this.pending = false; this.lastRequest = -Infinity; this.lastHours = -1; this.lastLayer = null;
@@ -76,12 +78,13 @@ export class CloudRenderer {
     if(this.worker)this.worker.postMessage({type:'archive',enabled});
     else this.archive=enabled?new CloudArchive():null;
   }
-  async observations(storm,past=false){
+  async observations(storm,past=false,compact=false){
     if(past)return this.worker?this.request({type:'plates',past:true,storm:{id:storm.id}}):this.archive?.past(storm.id)||[];
     await this.flush();
     const hour=this.simulation.hours;
-    if(!this.worker)return (this.archive||new CloudArchive()).read(this.fallback,this.details,storm,hour,this.cpuSky);
-    return this.request({type:'plates',hour,storm});
+    if(!this.worker)return (this.archive||new CloudArchive()).read(this.fallback,this.details,storm,hour,this.cpuSky,compact);
+    const {trail,bulletins,...current}=storm;
+    return this.request({type:'plates',hour,storm:current,compact});
   }
   async flush(){
     // The map is paused. Drain the previous solve and publish any pending
@@ -277,7 +280,7 @@ export class CloudRenderer {
     this.pending = true;
     this.probeKey = this.probe ? `${this.probe.lon}:${this.probe.lat}` : '';
     const data = { hours: sim.hours, env: sim.env, layer: this.layer, probe: this.probe, view: this.view, selectedId: sim.selectedId, ocean: sim.ocean.snapshot(sim.hours),
-      systems: sim.systems.map(({ trail, ...s }) => s) };
+      systems: sim.systems.map(({ trail, bulletins, ...s }) => s) };
     // Wind envelopes are updated in place. Keep the actual observation,
     // not a reference to the radii of the next integration step.
     this.requestedStorms=new Map(data.systems.filter(s=>s.kind!=='cloud').map(s=>[
@@ -345,6 +348,7 @@ export class CloudRenderer {
       if(this.lastLayer==='wind')drawWindNests(context,this.wind,worlds);
     }
     drawCartography?.();
+    this.thunder.draw(context,this,simulation,project,scale,width,height);
     if (this.hideInfo) return;
     if (this.frameCount && this.lastLayer === 'day-night')
       this.terminator.draw(context, solarPosition(this.displayedSunHours(), this.sunSeason), project, scale, width);

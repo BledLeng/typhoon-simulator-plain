@@ -26,6 +26,7 @@ class LocalWeb extends WebViewClient {
         if (path.endsWith(".js")) return "text/javascript";
         if (path.endsWith(".css")) return "text/css";
         if (path.endsWith(".html")) return "text/html";
+        if (path.endsWith(".wav")) return "audio/wav";
         if (path.endsWith(".wasm")) return "application/wasm";
         if (path.endsWith(".svg")) return "image/svg+xml";
         if (path.endsWith(".png")) return "image/png";

@@ -26,7 +26,7 @@ try {
     if(process.env.ENV_STRIPES==='0')source=source.replace('if(this.kernel?.team){','if(false){');
     source=source.replace('this.envTime = hours;','const envStart=performance.now();this.envTime = hours;')
       .replace('initSnow(this);','initSnow(this);if(this.periodic&&globalThis.stages)globalThis.stages.environment=performance.now()-envStart;');
-    for(const [key,token] of [['flow','this.flow(systems, reuseGeometry, dt);'],['plumes','if(this.periodic)overturn(this,dt);'],
+    for(const [key,token] of [['flow','this.flow(systems, reuseGeometry, dt);'],['plumes','if(this.periodic)overturn(this,dt);\n    else bandReturn(this);'],
       ['moist','this.kernel.step(this, dt, transported);'],['snow','advanceSnow(this,dt);'],
       ['ice','this.upperCloud?.advance(this, systems, dt);']]){
       assert.ok(source.includes(token),token);
@@ -38,8 +38,8 @@ try {
   if(STAGES==='1')await page.route(/\/cloud-worker\.js(\?|$)/,async route=>{
     const response=await route.fetch();
     let source=await response.text();
-    const markers=[['physics','field.advance('],['meshes','details.update('],['observer','observer.update('],
-      ['product','if(rain){'],['archive','archive?.record('],['channels','const channels='],['surface','const surface=']];
+    const markers=[['physics','field.advance('],['meshes','details.update('],['readback','archive?.finish();\n    let bitmap'],['observer','observer.update('],
+      ['product','if(rain){'],['channels','const channels=data.layer'],['archive','archive?.record('],['surface','const surface=']];
     source=source.replace('const started = performance.now();',
       'const started = performance.now(), profile=globalThis.stages={};let mark=started, label="other";'+
       'function stage(next){const now=performance.now();profile[label]=now-mark;mark=now;label=next}');
@@ -47,7 +47,21 @@ try {
       assert.ok(source.includes(token),token);
       source=source.replace(token,'stage("'+key+'");'+token);
     }
-    source=source.replace('self.postMessage({ rain,','stage("send");self.postMessage({ profile,rain,');
+    const send='self.postMessage({ spectrum,rain,';
+    assert.ok(source.includes(send),send);
+    source=source.replace(send,'stage("send");self.postMessage({ profile,spectrum,rain,');
+    await route.fulfill({response,body:source});
+  });
+  if(STAGES==='1')await page.route(/\/cloud-detail\.js(\?|$)/,async route=>{
+    const response=await route.fetch();
+    let source=await response.text();
+    for(const [key,token] of [['prepare','this.preparePatch(patch,env,systems);'],['solve','if(!wait)solve();'],
+      ['wait','if(wait&&!wait())solve();'],['move','if (parent.time > patch.time) this.movePatch(patch, plan, env);'],
+      ['upper','aloft.advance(patch,systems,elapsed);'],['inner','advanceInnerColumns(patch,storm,radiusOfMaximumWind(storm),elapsed);']]){
+      assert.ok(source.includes(token),token);
+      source=source.replace(token,'{const t=performance.now();'+token+
+        'if(globalThis.stages)globalThis.stages.'+key+'=(globalThis.stages.'+key+'||0)+performance.now()-t;}');
+    }
     await route.fulfill({response,body:source});
   });
   if(+STORMS>1)await page.route(/\/weather\.js(\?|$)/,async route=>{
@@ -69,7 +83,7 @@ try {
         if(!String(url).includes('cloud-worker.js'))return;
         this.addEventListener('message',({data:d})=>{
           if(d.fieldHours!==undefined)probe.samples.push({at:performance.now(),ms:d.workMs,h:d.fieldHours,
-            kind:d.observation,lanes:d.lanes||1,layer:d.layer,archive:this.archive,detail:d.channels?.meshes.length,...d.profile});
+            kind:d.observation,lanes:d.lanes||1,layer:d.layer,archive:this.archive,detail:d.channels?.meshes?.length,...d.profile});
         });
       }
       postMessage(d,...args){
@@ -86,7 +100,7 @@ try {
     });
   });
   await page.goto(target.href);
-  await page.waitForFunction(()=>window.probe.samples.length);
+  await page.waitForFunction(()=>window.probe.samples.length,null,{timeout:20000}).catch(err=>{throw new Error(`Missing sample: ${raw.errors.join("; ")} ${err}`)});
   if(LAYER!=='cloud'){
     await page.locator('#layer-toggle').click();
     await page.locator('[data-layer="'+LAYER+'"]').click();
@@ -109,7 +123,7 @@ try {
     startup:Math.round(raw.samples[0].at),lanes:b.lanes,actual:+((b.h-a.h)*1000/(b.at-a.at)).toFixed(2),
     frame:intervals(raw.frames),paint:intervals(raw.paints.map(p=>p.at)),render:stats(raw.paints.filter(p=>p.at>a.at).map(p=>p.ms)),
     long:raw.longTasks.filter(x=>x.at>a.at).length,kind:b.kind,
-    ...Object.fromEntries(['ms','physics','flow','plumes','moist','ice','snow','meshes','observer','product','archive','channels','surface','environment'].map(k=>[k,stats(rows.slice(1).map(r=>r[k]))]))};
+    ...Object.fromEntries(['ms','physics','flow','plumes','moist','ice','snow','meshes','readback','observer','product','archive','channels','surface','environment','prepare','solve','wait','move','upper','inner'].map(k=>[k,stats(rows.slice(1).map(r=>r[k]))]))};
   console.log(JSON.stringify(report));
   if(OUT)await writeFile(OUT,JSON.stringify({report,...raw}));
   assert.deepEqual(raw.errors,[]);assert.ok(b.h>a.h);

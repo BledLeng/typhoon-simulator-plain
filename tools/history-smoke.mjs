@@ -10,7 +10,7 @@ try{
  await p.route(/\/app\.js(\?|$)/,async r=>{
    const response=await r.fetch();await r.fulfill({response,body:await response.text()+'\nglobalThis.game=()=>weather;'});
  });
- await p.goto(new URL('?case=pacific&lang=en',process.argv[2]).href);
+ await p.goto(new URL('?case=pacific&lang=en',process.argv[2]||'http://127.0.0.1:8786/').href);
  await p.waitForFunction(()=>window.game?.()?.clouds?.collecting);
  await p.selectOption('#time-rate','6');
  await p.waitForFunction(()=>game().sim.hours>4);
@@ -34,7 +34,7 @@ try{
    await p.waitForSelector('#history-map');
    assert.equal(+(await p.getAttribute('#history-time','max')),past.count-1);
    await p.locator('#history-time').press('Home');
-   await p.click('#history-tools button');
+   await p.click('#history-tools [data-engine=satellite]');
    await p.waitForSelector('#obs-time');
    assert.equal(await p.inputValue('#obs-time'),'0');
    await p.locator('.choices button').nth(1).click();

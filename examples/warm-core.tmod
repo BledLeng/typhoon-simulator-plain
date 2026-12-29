@@ -1,0 +1,12 @@
+{
+  "format": "circling.tmod",
+  "version": 1,
+  "id": "example.sounder",
+  "name": "暖心双仪器对照",
+  "nameEn": "Two sounders",
+  "engine": "warm-core",
+  "products": [
+    "amsu",
+    "atms"
+  ]
+}

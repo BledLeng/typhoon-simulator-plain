@@ -36,6 +36,7 @@ document.body.insertAdjacentHTML('beforeend',`
       <div class="inset-group">
         ${toggle('info',$('info-toggle').querySelector('svg').outerHTML,'teal')}
         ${toggle('particles',motion,'blue')}
+        ${toggle('lightning',icon('M14 2 4 14h7l-1 8 10-13h-7z'),'orange')}
       </div>
       <a id="prefs-about" target="_blank" rel="noopener"></a>
     </div>
@@ -89,18 +90,19 @@ function localize(){
   put($('simulation-caption'),say('模拟','Simulation'));
   put($('caption-agency'),say('气象厅模式','Weather agency'));
   put($('caption-hold'),say('发现新气旋时暂停','Pause on detection'));
-  put($('agency-detail'),say('由你决定何时命名、升格或降级。通报不会改变模拟风速和气压。','Issue names and grades yourself. Advisories never change simulated winds or pressure.'));
+  put($('agency-detail'),say('由你发布定级。首次定为热带风暴或以上时，自动使用该洋区的下一个名字。通报不改变风速和气压。','Issue grades manually. Storms rated 34 kt or higher take the next regional name. Advisories do not change wind or pressure.'));
   put($('map-caption'),say('地图','Map'));
   put($('caption-info'),say('气旋信息与风圈','Storm labels and wind radii'));
+  put($('caption-lightning'),say('云内闪电','In-cloud lightning'));
   put($('caption-particles'),say('风场粒子','Wind particles'));
-  put($('prefs-about'),say('关于 Circling','About Circling')+' · 1.0.17');
+  put($('prefs-about'),say('关于 Circling','About Circling')+' · 1.0.18');
   $('prefs-about').href='./credits.html?lang='+language;
   $('pref-language').value=language;
-  for(const key of ['split','agency','hold','particles','info'])$('pref-'+key).checked=prefs[key];
+  for(const key of ['split','agency','hold','particles','info','lightning'])$('pref-'+key).checked=prefs[key];
   if(game)$('pref-info').checked=!game.clouds.hideInfo;
   localizeSidebar();
 }
-for(const key of ['split','agency','hold','particles','info']){
+for(const key of ['split','agency','hold','particles','info','lightning']){
   $('pref-'+key).onchange=e=>{
     const value=e.currentTarget.checked;
     savePrefs({[key]:value});

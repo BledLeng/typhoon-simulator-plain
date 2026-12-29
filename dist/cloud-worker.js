@@ -60,7 +60,7 @@ async function receive({ data }) {
     if(data.type==='plates'){
       try {
         const frames=data.past ? archive?.past(data.storm.id)||[] :
-          (archive||new CloudArchive()).read(field,details,data.storm,data.hour,observer);
+          (archive||new CloudArchive()).read(field,details,data.storm,data.hour,observer,data.compact);
         data.port.postMessage({result:frames});
       } catch (error){ data.port.postMessage({error:String(error)}); }
       data.port.close();
@@ -71,9 +71,6 @@ async function receive({ data }) {
       return;
     }
     const started = performance.now();
-    // Retire the last frame's async IR read before submitting this frame.
-    // Reading it after observer.image also waited on the new global draw.
-    archive?.finish();
     field.setOcean(data.ocean);
     // The solver clock is independent of monitor refresh. Repeated tiny
     // bilinear transports were both expensive and numerically diffusive.
@@ -85,6 +82,9 @@ async function receive({ data }) {
     details.update(data.systems, data.env, data.view, data.selectedId);
     // Nests feed atmosphere and core diagnostics only. Satellite products
     // publish one complete globe; never send or overlay a per-storm picture.
+    // The prior swath owns its PBO. Let its asynchronous read overlap the
+    // entire CPU solve, but finish before the first draw of this exposure.
+    archive?.finish();
     let bitmap,observed,detector=false;
     const rain=data.layer==='precipitation'?precipitationField(field,details.patches):null;
     if(observer)try{

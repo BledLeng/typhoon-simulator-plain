@@ -8,7 +8,7 @@
 
 Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，也可以在海面放下一个扰动，试着改变它的路径。**这里的风暴、卫星图和降水都是模拟结果，不是实况或天气预报。**
 
-**[1.0.17 更新说明](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.17)** · [4K 演示 · 2 分 18 秒](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.17/Circling-1.0.17-4K.mp4) · [1080p 视频](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.17/Circling-1.0.17-1080p.mp4)
+**[Circling 1.0.18 下载与更新说明](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.18)** · [暖心分析、2.5D 与云系变化](docs/1.0.18.md#中文)
 
 ## 下载
 
@@ -26,11 +26,15 @@ Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，�
 
 [![分栏查看 Haixing 和地图图层](docs/views/zh-split.jpg)](docs/views/zh-split.jpg)
 
-打开**气象厅模式**，也可以勾选「发现新气旋时暂停」。点选一个系统，进入「定级」，从所在洋区的名单挑名字或暂不命名，选择等级，发布第一份通报。之后点「复核」就能升降级。通报保存在这一局里，不会改写模拟风速和气压，读档时也会恢复。
+开启**气象厅模式**，按需勾选「发现新气旋时暂停」。选中系统，点「定级」并发布通报。首次发布起报门槛达到 34 kt 的等级时，系统会从所在洋区顺序取下一个可用名。预览不占名，之后点「复核」即可升降级。通报随存档保留，不会改写模拟风速和气压。
 
 [![相隔 24 个模拟小时的两份气象厅通报](docs/views/zh-agency.jpg)](docs/views/zh-agency.jpg)
 
-演示开头是同一场 107 kt 的台风。24 个模拟小时后，原环境里它增强到 **123 kt**，加了一次强风切变的那一局只剩 **44 kt**。之后还有北大西洋的眼墙融合，以及两场台风靠近后又分开的过程。[分镜、试验条件和局限](docs/1.0.17.md#中文)。
+## 看看风眼里面
+
+选中气旋，点顶部的「气旋观测 → 暖心分析」。在同一时刻切换 ATMS 与 AMSU-A。扫描足迹比风眼宽时，一次采样可能同时覆盖眼区和眼墙。**Quality 看的是采样质量，不是台风强度。**
+
+打开「2.5D 视角」，拖动改变方向和倾角，滚轮或双指缩放。云层起伏取自同一时刻的模拟云柱，并非实测三维体积。[读图方法和本次云系改动](docs/1.0.18.md#中文)。
 
 ## 同一场台风，四种看法
 
@@ -58,7 +62,7 @@ Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，�
 
 ## 制作插件
 
-`.tmod` 是 UTF-8 编码的 JSON 文本。第一版只配置卫星云图，不能执行脚本、添加物理模型或下载外部数据。下面做一个「广角双红外」：画面范围放宽到标准的 1.25 倍，只留下 OTT 和 RBTOP 两种红外。
+`.tmod` 是 UTF-8 编码的 JSON 文本，用来配置内置的卫星云图或暖心分析，不执行脚本、不添加物理模型，也不下载数据。下面做一个「广角双红外」：范围放宽到标准的 1.25 倍，只保留 OTT 和 RBTOP 两种红外。
 
 [下载可直接导入的 wide-ir.tmod](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/wide-ir.tmod) · [查看示例源码](examples/wide-ir.tmod) · [官方插件](dist/official-satellite.tmod)
 
@@ -77,19 +81,21 @@ Circling 在你的设备上模拟全球气旋。可以让风暴自己生成，�
 ```
 
 1. 下载示例，或用纯文本编辑器把上面的内容存成 `wide-ir.tmod`。注意别存成 `wide-ir.tmod.txt`。想另做一份时，先换一个 `id`。
-2. 在主页点「添加插件」选中该文件，再点地球返回地图。点击一场气旋，在顶部信息栏点「插件 → 广角双红外」。只装了一个插件时直接点它的名称即可。
+2. 在主页点「添加插件」，选中该文件，再点地球进入地图。选中气旋，在顶部信息栏点「气旋观测 → 广角双红外」。
 3. 在「红外 OTT」与「红外 RB」之间切换，拖动活动周期或以 **6 fps** 回放。点右上角「分享」，选 PNG 或 APNG，再展开「保存选项」确认。导出 APNG 需要多帧。
 
 [![广角双红外实际运行画面，当前为 RB 色阶，回放速度 6 fps](docs/views/zh-plugin.jpg)](docs/views/zh-plugin.jpg)
 
 | 字段 | 怎么填 |
 | --- | --- |
-| `format`、`version`、`engine` | 固定为 `"circling.tmod"`、`1`、`"satellite"`，不要加未知字段。 |
+| `format`、`version`、`engine` | 本例使用 `"circling.tmod"`、`1`、`"satellite"`，不要加未知字段。 |
 | `id` | 3–63 个字符，以小写英文字母开头，其余可用小写字母、数字、点和短横线。`circling.` 前缀保留给官方。 |
 | `name`、`nameEn` | 名称非空，每个最多 50 个字符。可省略 `nameEn`，英文界面会回退到 `name`。 |
 | `products` | `cloud` 云水、`ir-ott` 红外 OTT、`ir-rbtop` 红外 RB、`convection` 对流。至少一项、不能重复。数组决定按钮顺序；优先显示当前地图图层，不支持时显示第一项。 |
 | `fps` | 可选 `1, 2, 4, 6, 8, 12, 15, 24, 30`，只影响初始回放速度，不改变模拟速度。 |
 | `extent` | 数字 `0.7–1.6`，标准为 `1`。越大看得越广，越小越靠近风眼。 |
+
+也可以[下载暖心分析示例](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/warm-core.tmod)或[查看文件](examples/warm-core.tmod)。使用 `"engine": "warm-core"`，`products` 只填 `"atms"`、`"amsu"` 中的一种或两种，删掉 `fps` 和 `extent` 两个字段。2.5D 是内置功能，不依赖插件。
 
 单个文件上限 **16 KiB**，含官方插件最多安装 **12 个**。更新同一 ID 时先在「管理插件」中删除旧版，再重新导入。误删官方插件也可以在那里恢复。完整校验规则见 [mods.js](dist/mods.js)。
 

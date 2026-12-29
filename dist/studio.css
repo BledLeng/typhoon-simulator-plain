@@ -251,3 +251,60 @@
   #studio .studio-body {padding:4px 16px 18px}
   .plate-grid canvas{max-height:40dvh}
 }
+
+/* A paper sounder plate or a directly manipulable, storm-relative scene. */
+#studio.observatory {width:min(1110px,96vw)}
+#studio.warm-core {width:min(96vw,920px,calc(72dvh + 339px))}
+.observing.plate-grid {grid-template-columns:minmax(0,1fr) 264px;align-items:center;gap:22px}
+.observing .reading {min-width:0;display:grid;gap:16px;font-variant-numeric:tabular-nums;align-content:center}
+.scan-stage {min-width:0;display:grid;place-items:center}
+.scan-stage canvas {width:100%;height:auto;display:block}
+#studio .inspect-scan {display:block;background:white;cursor:zoom-in;padding:0;border-radius:15px;max-width:100%;overflow:hidden}
+.inspect-scan canvas {background:white;max-height:calc(87dvh - 129px)}
+.scan-meta {display:grid;gap:4px;overflow-wrap:anywhere}
+.scan-meta strong {font-size:20px;letter-spacing:-.025em}
+.scan-meta span,.sounder-values dt {color:var(--muted)}
+.scan-meta span,.scan-timer output {font-size:14px;font-weight:500}
+.scan-timer {display:grid;gap:4px;padding-top:13px;border-top:1px solid var(--line)}
+.scan-timer output {text-align:center}
+.sounder-values {display:grid;grid-template-columns:1fr auto;gap:11px 6px;font-size:14px;margin:0}
+.sounder-values dd {margin:0;text-align:right;font-weight:600}
+.sounder-values dd:first-of-type {color:var(--accent)}
+#studio .qc-note {line-height:1.42;min-height:2.84em;text-wrap:pretty}
+@media(max-width:740px) {
+  #studio.observatory {width:min(542px,100vw)}
+  .observing.plate-grid {grid-template-columns:minmax(0,1fr);gap:12px}
+  .observing .reading {gap:12px}
+  .observing .scan-meta {display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:6px}
+  .scan-meta strong {font-size:16px}
+  .observing .scan-timer {order:1;padding-top:0;border-top:none}
+  #studio.observatory .studio-body {padding-inline-end:max(16px,var(--pan-gutter,0px))}
+  .inspect-scan canvas {max-height:54dvh}
+}
+
+#studio.incline .scan-stage {position:relative;align-self:center}
+#studio.incline canvas {aspect-ratio:8/5;touch-action:none;cursor:grab;max-height:none;overscroll-behavior:none}
+#studio.incline canvas:active {cursor:grabbing}
+#studio .slant-expand {position:absolute;inset:auto 10px 10px auto;color:white;background:rgb(8 16 32 / 66%);font-size:13px;padding:0 16px}
+#studio.slant-large {width:min(96vw,1600px)}
+#studio.slant-large .observing {grid-template-columns:1fr}
+#studio.slant-large .scan-stage {width:min(100%,calc((89dvh - 96px)*1.6));margin-inline:auto}
+#studio.slant-large .reading {display:none}
+.slant-tools,.slant-options {display:flex;gap:6px}
+#studio :is(.slant-tools,.slant-options) button {flex:1;padding:0 6px;border-radius:16px;background:var(--well);font-size:14px;color:var(--label)}
+#studio :is(.slant-tools,.slant-options) [aria-pressed=true] {background:var(--action);color:white}
+.slant-ranges label {display:grid;grid-template-columns:1fr auto;align-items:center}
+.slant-ranges output {color:var(--muted)}
+.slant-ranges label :is(.range-slot,input) {grid-column:1/-1}
+.slant-hint {line-height:1.35}
+@media(max-width:740px) {
+  #studio.slant-large {width:100vw}
+  #studio.incline .slant-ranges label {grid-template-columns:auto minmax(0,1fr) auto;gap:10px}
+  #studio.incline .slant-ranges label > .range-slot {grid-column:2;grid-row:1}
+  .slant-ranges output {min-width:55px;text-align:right}
+}
+
+
+@media(max-width:740px) and (orientation:portrait) {
+  #studio.incline.slant-large canvas {aspect-ratio:auto}
+}

@@ -38,10 +38,12 @@ try{
   assert.equal(width,'300');
   await click('.watch-row');await click('#review-storm');
   await shape('#bulletin,.observations');
-  assert.equal(await p.locator('#storm-name option').count(),181);
-  const name=await p.locator('#storm-name option').nth(1).textContent();
-  await p.selectOption('#storm-name',name);
+  assert.equal(await p.locator('#storm-name,#pick-name').count(),0);
+  await p.selectOption('#grade','热带低压');
+  assert.ok(await p.isHidden('#assigned-name'));
   await p.selectOption('#grade','热带风暴');
+  const name=await p.innerText('#assigned-name strong');
+  assert.ok(name);
   await click('#issue');
   const first=await p.textContent('#system-title');
   assert.equal(first,'01W · '+name+' · 热带风暴');
@@ -70,7 +72,7 @@ try{
   await click('.watch-row');
   await click('#review-storm');
   assert.equal(await p.locator('#issued li').count(),3);
-  assert.equal(await p.inputValue('#storm-name'),name);
+  assert.equal(await p.textContent('#assigned-name strong'),name);
   await click('#bulletin .dismiss');
   await click('#close-panel');
   await p.setViewportSize({width:1420,height:965});

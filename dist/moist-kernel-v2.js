@@ -138,7 +138,7 @@ function allocateCloudKernel(n,h,options,nested=false) {
         return true;
       }catch(error){fallback(f,error);return false}
     },
-    environment(f,hours,day,calculate){
+    environment(f,hours,day,calculate,grid,interpolate){
       try{
         const {width,height,lon,lat,kmx,kmy,land,periodic,terrain,noiseValues,envFields}=f;
         for(const [name,a] of Object.entries(envFields)){
@@ -146,7 +146,19 @@ function allocateCloudKernel(n,h,options,nested=false) {
           const target=new a.constructor(new SharedArrayBuffer(a.byteLength));
           target.set(a);envFields[name]=target;
         }
-        const rows={width,height,lon,lat,kmx,kmy,land,periodic,terrain,noiseValues,envFields};
+        // Split the 21 climate channels without changing a single row's
+        // interpolation order. Reuse static mask and relief across passes.
+        options.team.run('lattice',[grid,envFields],grid.names.length,interpolate);
+        const immutable=(name,view)=>{
+          if(!view||view.buffer instanceof SharedArrayBuffer)return view;
+          if(options[name]?.source!==view){
+            const data=new view.constructor(new SharedArrayBuffer(view.byteLength));
+            data.set(view);options[name]={source:view,data};
+          }
+          return options[name].data;
+        };
+        const rows={width,height,lon,lat,kmx,kmy,periodic,noiseValues,envFields,
+          land:immutable('gridMask',land),terrain:immutable('relief',terrain)};
         options.team.run('environment',[rows,hours,day],h,calculate);
         return true;
       }catch(error){fallback(f,error);return false}

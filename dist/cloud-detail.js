@@ -21,7 +21,16 @@ const arrivalWeight = (patch, time) => {
 export class CloudDetails {
   constructor(parent) { this.parent = parent; this.patches = new Map(); }
 
-  movePatch(patch, storm, env) {
+  // Plan the actual next footprint before borrowing any boundary values.
+  // Centre distance alone can't tell whether two nests use the same cells.
+  placement(patch, storm) {
+    if (!patch) {
+      const latitude = clamp(storm.lat, -79, 79);
+      const dy = Math.min(clamp(storm.radius * 1.4 / 111, 2.5, 6), 80 * radiusOfMaximumWind(storm) / (3 * 111));
+      const dx = dy / Math.cos(latitude * Math.PI / 180);
+      return {bounds:{west:storm.lon-dx, east:storm.lon+dx, north:Math.min(85,latitude+dy), south:Math.max(-85,latitude-dy)}};
+    }
+    if (this.parent.time <= patch.time) return {bounds:patch.bounds};
     const offsetX = longitudeDelta(storm.lon, patch.centerLon) * Math.PI / 180 / patch.dx;
     const offsetY = (project(0, storm.lat).y - project(0, patch.centerLat).y) / patch.dy;
     // Keep the numerical mesh stationary while the core stays in its guard
@@ -29,21 +38,26 @@ export class CloudDetails {
     // eight state fields and rebuild the entire environment at every tick.
     // Four cells are only 2.5% of a nest; presentation below still follows the
     // storm continuously in world coordinates. No coarser cells/time steps.
-    if (Math.abs(offsetX) < 4 && Math.abs(offsetY) < 4) return;
+    if (Math.abs(offsetX) < 4 && Math.abs(offsetY) < 4) return {bounds:patch.bounds};
     // Shift the solver lattice by whole cells. Moving through clear air must
     // not repeatedly interpolate away narrow bands in the overlapping mesh.
     // The renderer still follows the exact, fractional storm position.
     const dx = Math.round(offsetX) * patch.dx * 180 / Math.PI;
     const dy = Math.round(offsetY) * patch.dy;
+    const top = Math.max(project(0, 85).y, Math.min(project(0, -85).y - (patch.bottom - patch.top), patch.top + dy));
+    return {dx,top,offsetX,bounds:{west:patch.bounds.west+dx,east:patch.bounds.east+dx,
+      north:unproject(0,top).latitude,south:unproject(0,top+patch.bottom-patch.top).latitude}};
+  }
+
+  movePatch(patch, {dx,top,offsetX,bounds}, env) {
+    if (bounds===patch.bounds) return;
     // Reuse the ping-pong arrays. Regrid only on a solver tick, never on camera
     // movement or every display frame (which would diffuse water repeatedly).
     const donor = Object.assign(Object.create(Object.getPrototypeOf(patch)), patch);
     patch.regridBuffers ||= AUXILIARY_QUANTITIES.map(() => new Float32Array(patch.n));
     for (let k = 0; k < 4; k++) patch[QUANTITIES[k]] = patch.next[k];
     for (const [k, name] of AUXILIARY_QUANTITIES.entries()) patch[name] = patch.regridBuffers[k];
-    const top = Math.max(project(0, 85).y, Math.min(project(0, -85).y - (patch.bottom - patch.top), patch.top + dy));
-    patch.relocate({ west: patch.bounds.west + dx, east: patch.bounds.east + dx,
-      north: unproject(0, top).latitude, south: unproject(0, top + donor.bottom - donor.top).latitude });
+    patch.relocate(bounds);
     const rows = (top - donor.top) / donor.dy;
     const shift = Math.abs(rows - Math.round(rows)) < 1e-7
       ? [Math.round(offsetX), Math.round(rows)] : null; // a polar clamp can be fractional
@@ -72,9 +86,9 @@ export class CloudDetails {
     patch.hasColdWake = parent.hasColdWake;
     if (!parent.hasColdWake) patch.seaCooling.fill(0);
     else {
-      const xs = Float64Array.from(patch.lon, lon => parent.point(lon, 0).x);
+      const {x:xs,y:ys} = patch.sampleMaps.get(parent);
       for (let y = 0; y < patch.height; y++) {
-        const py = parent.point(0, patch.lat[y]).y;
+        const py = ys[y];
         for (let x = 0; x < patch.width; x++) patch.seaCooling[y * patch.width + x] = parent.sample(parent.seaCooling, xs[x], py);
       }
     }
@@ -167,7 +181,7 @@ export class CloudDetails {
         const landX = parent.periodic ? ((px % parent.width) + parent.width) % parent.width : clamp(px, 0, parent.width - 1);
         patch.land[i] = parent.land[clamp(Math.round(coarse.y[y]), 0, parent.height - 1) * parent.width + landX];
       }
-      if (parent.hasColdWake) patch.seaCooling[i] = parent.sample(parent.seaCooling, coarse.x[x], coarse.y[y]);
+      if (!boundaryOnly && parent.hasColdWake) patch.seaCooling[i] = parent.sample(parent.seaCooling, coarse.x[x], coarse.y[y]);
     }
   }
 
@@ -216,11 +230,12 @@ export class CloudDetails {
     const chosen = [];
     const pending=[];
     const team=parent.kernel?.team;
-    // Only overlap nests separated by more than both footprints and a
-    // parent interpolation halo. Nearby interacting storms remain ordered.
-    const dispersed=team && ordered.length>=2 && ordered.every((s,i)=>
-      Math.abs(s.lat)<64 && (this.patches.get(s.id)?.dx??0)*160<.55 && ordered.slice(i+1).every(t=>
-        Math.abs(s.lat-t.lat)>20 || Math.abs(longitudeDelta(s.lon,t.lon))>42));
+    // Both seed() and restrictToParent() touch the parent. Allow two
+    // parent cells of halo in projected coordinates, including at ±180°.
+    // If footprints intersect, commit earlier results before sampling.
+    const flush=()=>{for(const job of pending)job.finish();pending.length=0};
+    const separate=(a,b)=>Math.abs(longitudeDelta(a.cx,b.cx))>a.rx+b.rx+2*parent.dx*180/Math.PI
+      || a.south+2*parent.dy<b.north || b.south+2*parent.dy<a.north;
     for (const storm of ordered) {
       if (chosen.length >= 3) break;
       // One patch evolves all vortices in its domain; avoid stacked duplicate
@@ -229,13 +244,12 @@ export class CloudDetails {
       chosen.push(storm);
       active.add(storm.id);
       let patch = this.patches.get(storm.id);
+      const plan=this.placement(patch,storm);
+      const {bounds}=plan;
+      const footprint={cx:(bounds.west+bounds.east)/2, rx:(bounds.east-bounds.west)/2,
+        north:project(0,bounds.north).y, south:project(0,bounds.south).y};
+      if(pending.some(job=>!separate(job.footprint,footprint)))flush();
       if (!patch) {
-        // Reserve at least three cells per RMW for a compact core. Merely
-        // widening the nest with the outer circulation could hide its eye.
-        const latitude = clamp(storm.lat, -79, 79);
-        const dy = Math.min(clamp(storm.radius * 1.4 / 111, 2.5, 6), 80 * radiusOfMaximumWind(storm) / (3 * 111));
-        const dx = dy / Math.cos(latitude * Math.PI / 180);
-        const bounds = { west: storm.lon - dx, east: storm.lon + dx, north: Math.min(85, latitude + dy), south: Math.max(-85, latitude - dy) };
         const next = new MoistAtmosphere(parent.seed, 160, 160, null, bounds);
         next.terrain = parent.terrain;
         next.eyeWater=new Float32Array(next.n);next.eyeVapor=new Float32Array(next.n);
@@ -253,7 +267,7 @@ export class CloudDetails {
         for (let k = 0; k < 4; k++) next.next[k].set(next[QUANTITIES[k]]);
         patch = next; this.patches.set(storm.id, patch);
       }
-      if (parent.time > patch.time) this.movePatch(patch, storm, env);
+      if (parent.time > patch.time) this.movePatch(patch, plan, env);
       // Presentation follows the centre continuously; image resampling below
       // keeps each parcel in world coordinates instead of dragging a square.
       patch.viewLon = storm.lon; patch.viewLat = storm.lat;
@@ -265,8 +279,8 @@ export class CloudDetails {
         advanceEyeLowCloud(patch,systems,elapsed);
       };
       let wait;
-      if(dispersed && elapsed>0 && elapsed<=.5 && parent.time-patch.envTime<=3 &&
-          pending.length<team.lanes-1 && chosen.length<ordered.length){
+      if(team && elapsed>0 && elapsed<=.5 && parent.time-patch.envTime<=(env.events?.some(e=>parent.time>=e.start)?1:3) &&
+          pending.length<team.lanes-1 && chosen.length<Math.min(3,ordered.length)){
         try{wait=startNest(team,pending.length,patch,systems,elapsed)}
         catch{delete patch.mailbox}
       }
@@ -286,9 +300,9 @@ export class CloudDetails {
         }
         if(patch.time>0 && patch.feedbackTime!==parent.time)this.restrictToParent(patch);
       };
-      if(dispersed)pending.push(finish);else finish();
+      if(wait||pending.length)pending.push({finish,footprint});else finish();
     }
-    for(const finish of pending)finish();
+    flush();
     for (const [id, patch] of this.patches) if (!active.has(id)) {
       this.restrictToParent(patch);
       this.patches.delete(id);
@@ -306,6 +320,12 @@ export class CloudDetails {
     if(!coupling)return;
     const q=[...QUANTITIES,'convection'], fine=q.map(k=>patch[k]), coarse=q.map(k=>parent[k]);
     if(patch.displayPrevious){fine.push(patch.displayPrevious);coarse.push(parent.next[1]);}
+    // The advected anvil crosses the nest boundary too. Restrict its
+    // areal mean, replacing the coarse estimate, never adding both.
+    if(patch.anvilIce&&parent.upperCloud){
+      fine.push(patch.anvilIce);
+      coarse.push(parent.upperCloud.ice);
+    }
     const sx=parent.dx/patch.dx/3,sy=parent.dy/patch.dy/3;
     const xMap = Float64Array.from(parent.lon, lon => patch.point(lon, 0).x);
     for (let y = 0; y < parent.height; y++) {

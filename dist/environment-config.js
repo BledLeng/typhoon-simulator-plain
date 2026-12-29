@@ -1,5 +1,6 @@
 // User-facing environmental controls. Model coefficients remain educational,
-// not a calibrated forecast. Event duration is in simulated hours.
+// not a calibrated forecast. Persist perturbations, never a countdown.
+import {outbreaks,coldState} from './cold-surge.js';
 export const ENV_CONTROLS = [
   { key: 'backgroundPressure', label: '背景气压', min: 1000, max: 1025, step: 1, unit: 'hPa', group: '基础' },
   { key: 'seaTemperature', label: '热带海温', min: 15, max: 38, step: .5, unit: '°C', group: '基础' },
@@ -29,13 +30,48 @@ export function setEnvironmentValue(env, key, value) {
   env.revision = (env.revision || 0) + 1;
   return true;
 }
-export function startEnvironmentEvent(env, type, hours, options = {}) {
+// Analytic dispersal in model time. Shear mixes down, moisture rains out
+// and the convergence anomaly relaxes as its supply of moist air weakens.
+// Replaying a save, skipping ahead and pausing therefore agree.
+const lastStates=new WeakMap();
+function perturbation(env,e,hours){
+  const age=hours-e.start,prior=lastStates.get(e);
+  if(prior?.hours===hours&&prior.revision===env.revision&&prior.env===env)return prior;
+  const radius=e.radius||1200,scale=Math.sqrt(radius/1200);
+  const rise=clamp(scale*5,2,8);
+  const shear=Math.max(0,env.shear??7), moisture=clamp(((env.humidity??72)-30)/68,0,1);
+  const supply=moisture*clamp(((env.seaTemperature??29)-19)/12,0,1);
+  const relaxation=e.type==='shear'?.040+shear*.0006:e.type==='moist'?.028+.019*moisture:.034-.017*supply;
+  const loss=(relaxation+.0005*shear)/(scale*Math.sqrt(.6+.4*e.intensity));
+  const t=Math.max(0,age-rise),spread=1+.006*t/scale;
+  const strength=e.intensity*Math.exp(-loss*t*t/(t+rise))/spread;
+  const active=age>=0&&strength>=.003;
+  const state={env,hours,revision:env.revision,active,remaining:active?strength*smooth(age/rise):0,
+    radius:radius*Math.sqrt(spread)};
+  lastStates.set(e,state);
+  return state;
+}
+export function eventState(env,event,hours,terrain){
+  if(event.type!=='cold')return perturbation(env,event,hours);
+  const wave=outbreaks(env,hours,terrain).find(e=>e.manual&&e.start===event.start&&e.lon===event.lon&&e.lat===event.lat
+    &&e.drop===(event.drop??12*(event.intensity??1))&&e.width===(event.radius??1200)/111.2);
+  return wave?coldState(wave,hours):{active:false,remaining:0};
+}
+export function dissipateEvents(env,hours,terrain){
+  if(!env.events?.length)return;
+  const live=env.events.filter(e=>hours<e.start||eventState(env,e,hours,terrain).active);
+  if(live.length===env.events.length)return;
+  env.events=live;
+  env.revision=(env.revision||0)+1;
+}
+export function startEnvironmentEvent(env, type, hours, options = {},terrain) {
   if (!Object.hasOwn(ENV_EVENTS,type)) return false;
-  const { intensity = 1, duration = 48, lon, lat, radius = 1200, drop = intensity*12 } = options;
-  if (![hours, intensity, duration, lon, lat, radius, drop].every(Number.isFinite) || Math.abs(lat)>85) return false;
-  env.events = (env.events || []).filter(e => hours < e.start + e.duration);
+  const { intensity = 1, lon, lat, radius = 1200, drop = intensity*12 } = options;
+  if (![hours, intensity, lon, lat, radius, drop].every(Number.isFinite) || Math.abs(lat)>85) return false;
+  env.events??=[];
+  dissipateEvents(env,hours,terrain);
   if (env.events.length >= 6) return false;
-  env.events.push({ type, start:hours, duration:clamp(duration,6,168), intensity:clamp(intensity,.25,3),
+  env.events.push({ type, start:hours, intensity:clamp(intensity,.25,3),
     lon:((lon+180)%360+360)%360-180, lat, radius:clamp(radius,250,2600),
     ...(type==='cold'?{drop:clamp(drop,1,50)}:{}) });
   env.revision = (env.revision || 0) + 1;
@@ -44,17 +80,13 @@ export function startEnvironmentEvent(env, type, hours, options = {}) {
 export function environmentEventEffects(env, lon, lat, hours) {
   const result = { cold: 0, shear: 0, moist: 0, monsoon: 0, u:0, v:0 };
   for (const event of env.events || []) {
-    // Directional cold pools share the terrain solver; legacy events retain their old profile.
-    if(event.type==='cold' && event.drop>0)continue;
-    const age = hours - event.start;
-    if (age < 0 || age >= event.duration || !(event.type in result)) continue;
-    const ramp = Math.min(6, event.duration / 4);
-    const envelope = smooth(age / ramp) * smooth((event.duration - age) / ramp);
+    if(event.type==='cold'||!Object.hasOwn(ENV_EVENTS,event.type))continue;
+    const {active,radius,remaining}=perturbation(env,event,hours);
+    if(!active)continue;
     const delta = ((lon - event.lon + 540) % 360 + 360) % 360 - 180;
-    const radius=event.radius||1800;
     const dx=delta*Math.cos((lat+event.lat)*Math.PI/360)*111.2/radius;
     const dy=(lat-event.lat)*111.2/radius;
-    const influence=envelope*event.intensity*Math.exp(-dx*dx-dy*dy);
+    const influence=remaining*Math.exp(-dx*dx-dy*dy);
     result[event.type]+=influence;
     if(event.type==='monsoon'){
       // A forced convergence zone is local to the selected basin, even

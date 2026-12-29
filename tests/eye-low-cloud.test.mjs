@@ -56,7 +56,12 @@ test('nest regridding carries the shallow layer rather than stamping it anew',()
  const parent=new MoistAtmosphere(117,64,48),env=environment(117),details=new CloudDetails(parent);
  parent.advance(0,env,[storm]);details.update([storm],env);
  const p=details.patches.get(1);p.eyeWater.fill(.07);p.eyeVapor.fill(18);
- const shifted={...storm,lon:storm.lon+1};details.movePatch(p,shifted,env);
+ const shifted={...storm,lon:storm.lon+1};
+ parent.time+=.5;
+ const plan=details.placement(p,shifted);
+ assert.notEqual(plan.bounds,p.bounds,'test must cross the stationary guard band');
+ details.movePatch(p,plan,env);
+ assert.equal(p.bounds.west,plan.bounds.west);
  const center=Math.floor(p.height/2)*p.width+Math.floor(p.width/2);
  assert.ok(Math.abs(p.eyeWater[center]-.07)<1e-6);assert.equal(p.eyeVapor[center],18);
  assert.ok(p.eyeWater.every(Number.isFinite));

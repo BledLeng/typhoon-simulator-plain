@@ -12,7 +12,7 @@ import { StormNames } from './storm-names.js';
 import { currentBulletin, identify } from './agency.js';
 import { StormIdentifiers, trackLabel } from './storm-identifiers.js';
 import { wrapLongitude, longitudeDelta, isMediterranean } from './geography.js';
-import { environmentEventEffects } from './environment-config.js?v=global-39';
+import { environmentEventEffects,dissipateEvents } from './environment-config.js?v=global-39';
 import { sampleCirculation, pacificMonsoon, tropicalWave } from './circulation.js?v=monsoon-3';
 import { steeringDepth, steeringFlow } from './steering.js?v=global-39';
 import { thermalWindCapacity, evolveIntensification, wallVentilation } from './intensity.js';
@@ -367,7 +367,11 @@ export class Simulation {
       system.subtropicality = 1; system.warmCore = options.warmCore ?? .12;
       system.transition = 0;
     }
-    system.pressure = options.pressure ?? centralPressure(system, this.environmentAt(system.lon, system.lat).pressure);
+    const ambient=this.environmentAt(system.lon,system.lat);
+    system.ambientPressure=ambient.pressure;
+    system.ambientShear=ambient.shear;
+    system.shearAngle=ambient.shearAngle;
+    system.pressure = options.pressure ?? centralPressure(system, ambient.pressure);
     this.trackExtrema(system);
     this.systems.push(system); return system;
   }
@@ -539,6 +543,8 @@ export class Simulation {
   }
   step(dt) {
     this.hours += dt;
+    if(this.env.events?.length && Math.floor(this.hours)!==Math.floor(this.hours-dt))
+      dissipateEvents(this.env,this.hours,winterTerrain(this.elevation));
     if (this.hours - this.lastCandidateCleanup >= 3) { this.consolidateCandidates(); this.lastCandidateCleanup = this.hours; }
     const established = this.systems.filter(s => s.kind !== 'cloud' && s.wind >= 7);
     // Diagnose all vortices against the same pre-mixing ocean.
@@ -646,6 +652,9 @@ export class Simulation {
         s.eye *= Math.exp(-dt / 2); s.warmCore *= Math.exp(-dt / 8);
         s.organization += (.65 - s.organization) * (1 - Math.exp(-dt / 8));
       }
+      s.ambientPressure=e.pressure;
+      s.ambientShear=e.shear;
+      s.shearAngle=e.shearAngle;
       s.pressure = centralPressure(s, e.pressure);
       this.trackExtrema(s);
       s.weakHours = s.wind < 7 && s.organization < .18 ? (s.weakHours || 0) + dt : 0;
@@ -811,6 +820,13 @@ export class Simulation {
     for(const key of Object.keys(restored)){
       if(Object.hasOwn(state,key)&&!['rng','names','identifiers','isLand','elevation','ocean'].includes(key))
         restored[key]=state[key];
+    }
+    // Never resurrect a pulse that already ended under the legacy clock.
+    // Existing active pulses keep their source and accumulated model age.
+    if(restored.env.events?.some(e=>'duration' in e)){
+      restored.env={...restored.env,events:restored.env.events
+        .filter(e=>e.duration==null||e.start+e.duration>restored.hours)
+        .map(({duration,...source})=>source),revision:(restored.env.revision||0)+1};
     }
     restored.rng=random(record.rng);
     restored.names.random=random(record.nameRng);

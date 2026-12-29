@@ -4,12 +4,14 @@ import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(import.meta.url)('playwright');
-const apk=process.argv[2]||'android/dist/Circling-1.0.17.apk';
+const apk=process.argv[2]||'android/dist/Circling-1.0.18.apk';
 const origin='https://appassets.androidplatform.net';
 const files=new Set(execFileSync('unzip',['-Z1',apk],{encoding:'utf8'}).split('\n'));
 // The standalone engine needs its native code and memory-mappable Chromium data.
 assert.ok(files.has('lib/arm64-v8a/libopenwebview.so'),'missing standalone Chromium');
 assert.ok(![...files].some(path=>/\/libWPE/i.test(path)),'unexpected WebKit library');
+for(const name of ['thunder.wav','official-warm-core.tmod','warm-core.js','slant-render.js'])
+  assert.ok(files.has('assets/'+name),'missing gameplay asset: '+name);
 const stored=new Set(execFileSync('unzip',['-lv',apk],{encoding:'utf8',maxBuffer:8*1024*1024})
   .split('\n').filter(line=>/^\s*\d+\s+Stored\s/.test(line)).map(line=>line.trim().split(/\s+/).at(-1)));
 for(const name of ['icudtl.dat','resources.pak','chrome_100_percent.pak','snapshot_blob_64.bin','v8_context_snapshot_64.bin']){
@@ -24,7 +26,7 @@ try{
     const file='assets'+url.pathname;
     if(url.origin!==origin||!files.has(file))return route.abort();
     const type={js:'text/javascript',html:'text/html',css:'text/css',wasm:'application/wasm',
-      svg:'image/svg+xml',png:'image/png',webp:'image/webp',geojson:'application/json',json:'application/json'}[file.split('.').at(-1)];
+      svg:'image/svg+xml',png:'image/png',webp:'image/webp',wav:'audio/wav',tmod:'application/json',geojson:'application/json',json:'application/json'}[file.split('.').at(-1)];
     return route.fulfill({contentType:type||'application/octet-stream',
       headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'},
       body:execFileSync('unzip',['-p',apk,file],{maxBuffer:12*1024*1024})});
@@ -198,7 +200,23 @@ await p.tap('#environment-edit-toggle');await p.tap('#tab-2');await shot('settin
   await touch('touchMove',[axis.x+axis.width*.6,axis.y+12]);await touch('touchEnd');
   await p.tap('#clear-stop');
   await p.tap('#find');await p.fill('#query','01W');await p.tap('#matches button');
-  await p.tap('#storm-mods button');
+  for(const name of ['warm-core','incline']){
+    await p.tap('#storm-mods button');await p.tap('#studio.plugin-picker [data-engine="'+name+'"]');
+    if(name==='warm-core'){
+      await p.waitForSelector('.scan-stage canvas[data-product=atms]');
+      await p.tap('.reading .choices button:nth-child(2)');
+      await p.waitForSelector('.scan-stage canvas[data-product=amsu]');
+    }else{
+      await p.waitForSelector('.scan-stage canvas[data-render=gpu]');
+      const roll=p.getByRole('button',{name:'远雷',exact:true});
+      await roll.tap();
+      await p.waitForFunction(()=>[...document.querySelectorAll('#studio button')].some(b=>b.textContent==='远雷' && b.ariaPressed==='true'));
+      await roll.tap();
+      await p.tap('.slant-expand');await p.waitForSelector('#studio.slant-large');
+    }
+    await p.tap('#studio-close');await settle();
+  }
+  await p.tap('#storm-mods button');await p.tap('#studio.plugin-picker [data-engine="satellite"]');
   await p.waitForSelector('.plate-preview canvas');
   assert.equal(await p.isVisible('#save-image'),false);
   await p.tap('#studio-share');await p.tap('#save-title');await p.waitForSelector('#save-image');await shot('save-menu');

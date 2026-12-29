@@ -8,7 +8,7 @@ final class BundleServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Circling.assets", qos: .userInitiated)
     private let files: [String: URL]
     private static let types = [
-        "webp": "image/webp", "tmod": "application/json",
+        "wav": "audio/wav", "webp": "image/webp", "tmod": "application/json",
         "js": "text/javascript", "wasm": "application/wasm", "html": "text/html; charset=utf-8",
         "css": "text/css", "png": "image/png", "svg": "image/svg+xml", "json": "application/json",
         "geojson": "application/geo+json", "i16": "application/octet-stream",

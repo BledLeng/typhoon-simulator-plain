@@ -20,7 +20,7 @@ try{
   await click('manage-mods');
   await p.click('.remove');await p.click('.remove');
   await p.reload();await click('manage-mods');
-  assert.equal(await p.locator('.mod-row').count(),0);
+  assert.equal(await p.locator('.mod-row').count(),1);
   await click('studio-close');
   const add=async file=>{const chooser=p.waitForEvent('filechooser');await click('add-mod');await (await chooser).setFiles(file)};
   await add({name:'bad.tmod',mimeType:'application/json',buffer:Buffer.from('{"script":"bad"}')});
@@ -31,13 +31,13 @@ try{
   await click('play-game');
   await p.waitForFunction(()=>Number(document.querySelector('#map').dataset.simulationHours)>0);
   await click('open-home');await click('manage-mods');
-  assert.equal(await p.locator('.mod-row').count(),1);
+  assert.equal(await p.locator('.mod-row').count(),2);
   console.log('PASS lobby, remove, invalid import, reinstall and resume');
   await p.goto(origin+'?lang=zh&case=pacific');
   await p.waitForFunction(()=>Number(document.querySelector('#map').dataset.simulationHours)>2.1);
   await click('find');
   await p.locator('#matches button').filter({hasText:'01W'}).first().click();
-  await p.click('#storm-mods button');
+  await p.click('#storm-mods button');await p.click('#studio.plugin-picker [data-engine="satellite"]');
   await p.waitForSelector('#obs-hour');
   const frozen=await hours();
   const auto=await p.inputValue('#obs-wind');
@@ -109,7 +109,7 @@ try{
   await p.waitForFunction(t=>Number(document.querySelector('#map').dataset.simulationHours)>Number(t),frozen);
   await click('pause');await delay(350);const before=await hours();
   await p.setViewportSize({width:390,height:844});
-  await p.click('#storm-mods button');await p.waitForSelector('#obs-rate');
+  await p.click('#storm-mods button');await p.click('#studio.plugin-picker [data-engine="satellite"]');await p.waitForSelector('#obs-rate');
   assert.equal(await p.inputValue('#obs-rate'),'12');
   if(process.env.EXAMPLES){
     await p.waitForTimeout(430);

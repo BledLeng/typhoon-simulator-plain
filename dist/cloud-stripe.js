@@ -2,7 +2,7 @@
 // of output rows. All donor samples use the complete previous global field.
 import {plumeRows,exchangeRows} from './cloud-overturning.js';
 import {loadCloudKernel} from './moist-kernel-v2.js';
-import {MoistAtmosphere,environmentRows} from './cloud-field.js?v=cold-towers-52';
+import {MoistAtmosphere,environmentRows,interpolateLattice} from './cloud-field.js?v=cold-towers-52';
 import {advanceEyeLowCloud} from './eye-low-cloud.js';
 import {solveNest} from './nest-job.js';
 import {scanRows} from './cloud-sampling.js';
@@ -31,6 +31,7 @@ self.onmessage=({data})=>{
       solveNest(nest,data.job,advanceEyeLowCloud);
     }else if(phase==='plumes')plumeRows(args[0],args[1],first,end);
     else if(phase==='exchange')exchangeRows(args[0],first,end);
+    else if(phase==='lattice')interpolateLattice(...args,first,end);
     else if(phase==='environment')environmentRows(...args,first,end);
     else if(phase==='sensor')scanRows(...args,first,end);
     else kernel[phase](...args,first,end);

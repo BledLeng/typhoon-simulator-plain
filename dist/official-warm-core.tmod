@@ -1,0 +1,9 @@
+{
+  "format": "circling.tmod",
+  "version": 1,
+  "id": "circling.warm-core",
+  "name": "暖心分析",
+  "nameEn": "Warm core analysis",
+  "engine": "warm-core",
+  "products": ["atms", "amsu"]
+}

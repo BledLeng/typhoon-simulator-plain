@@ -65,8 +65,10 @@ export function advanceOutflowTop(f,s,rm,dt){
 
 // Same storm-relative jet for transported ice and unresolved cirrus.
 export function outflowJet(s){
-  return {span:Math.min(1800,s.radius*1.8),
-    speed:Math.min(82,1.45*s.wind)*s.organization*(1-(s.transition||0))};
+  const speed=Math.min(86,1.40*s.wind)*s.organization*(1-(s.transition||0));
+  // A compact core can export ice beyond its surface circulation during
+  // the sublimation time. Avoid a stagnant ring at the circulation edge.
+  return {span:Math.min(2050,1.38*s.radius+5.2*speed),speed};
 }
 
 // Diagnostic ice exported by precipitating columns. The fine grids already
@@ -98,10 +100,16 @@ export class UpperCloud {
       // azimuthal distribution of updrafts determine which exits carry ice.
       f.forStorm(s, span, (i, dx, dy, r) => {
         const t = r / span, gain = (1 - t * t) ** 2;
-        const jet = speed * gain * (.38 + .62 * e.activitySector[i])
-          / Math.max(45, r);
-        east[i] += gain * driftX + jet * (dx + sign * dy * t);
-        north[i] += gain * driftY + jet * (dy - sign * dx * t);
+        // Air rising near the wall retains cyclonic momentum. Farther
+        // out it turns anticyclonically. The background flow ducts ice
+        // into the less obstructed exits, not all azimuths at once.
+        const norm=1/Math.max(48,r);
+        const through=(dx*e.upperU[i]+dy*e.upperV[i])*norm;
+        const exportability=through/(9+Math.abs(through));
+        const jet=speed*gain*(.60+.40*e.activitySector[i]+.26*exportability)*norm;
+        const bend=sign*(1.36*t-.59/(1+r*r/10500));
+        east[i] += gain*driftX + jet*(dx + dy*bend);
+        north[i] += gain*driftY + jet*(dy - dx*bend);
       });
     }
 
@@ -123,14 +131,23 @@ export class UpperCloud {
         // first prognostic ascent step. Infer its depth only for that case.
         const depth=f.tower?f.tower[i]:1.2+3*water[i]/(water[i]+.6)+12*deep;
         const frozen=Math.min(1,Math.max(0,(depth-freezing)/5));
-        const source = Math.max(0, water[i] - .3) * removed * deep * frozen * (.27+.19*deep);
+        // High-topped columns continue shedding ice after an updraught
+        // fades. This fraction is bounded by the diagnosed rain loss;
+        // no condensate is added to an initially clear air parcel.
+        const previousTop=f.outflowTop?.[i]??0;
+        const active=Math.max(deep,.70*previousTop);
+        const loft=unit((Math.max(depth,previousTop*16)-8)/7);
+        const source = Math.max(0,water[i]-.3)*removed*active*Math.max(frozen,loft)
+          *(.27+.19*active+.27*loft);
         const exposed = .04/(.04+ice[i]);
         // Ice aggregation accelerates fallout in dense anvils. Dilute
         // cirrus survives longer, except where dry air is entrained.
-        const fallout=.053+.21*ice[i]/(.32+ice[i]);
+        const fallout=.045+.175*ice[i]/(.39+ice[i]);
         // A nested eye's subsidence is not an ice sink in the upper
         // outflow. Its radial divergence already exports ice from the eye.
-        const loss = fallout + .005 * Math.max(0, 88 - e.humidity[i])*(1+shear*exposed) + (f.periodic ? .4*f.sink[i] : 0);
+        const protection=unit(.65*loft*active+.42*(1-exposed));
+        const loss=fallout+.0046*Math.max(0,88-e.humidity[i])*(1+shear*exposed)*(1-protection)
+          +(f.periodic ? .28*f.sink[i]:0);
         const amount = (ice[i] + source) / (1 + dt * loss);
         if (amount < .0001) continue;
         // Forward scatter conserves the exported amount per grid area,

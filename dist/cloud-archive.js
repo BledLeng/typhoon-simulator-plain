@@ -1,7 +1,8 @@
 import {project} from './map-math.js';
 import {observeIR} from './infrared-archive.js';
 import {thermalColumns,visibleChannels,cropChannels} from './cloud-sampling.js';
-import {visibleSystem,isHighLatitudeSystem} from './simulation.js?v=eye-42';
+import {visibleSystem,isHighLatitudeSystem,radiusOfMaximumWind} from './simulation.js?v=eye-42';
+import {observeInner} from './inner-columns.js';
 import {circulationRadius} from './wind-rings.js?v=eye-42';
 
 // Store solved columns, not pictures. A bounded per-session archive keeps
@@ -45,7 +46,30 @@ function snapshot(f,s,nest,hour,observer,queue,profiles,channels){
   const storm={id,age,lon,lat,wind,pressure,kind,rotation,eye,organization,coreRadius,eyeBand,eyewallCycle:eyewallCycle&&{...eyewallCycle},trackCode,stormName,radius:s.radius};
   const ir=observer?observeIR(observer,f,center,span,queue,profiles):null;
   if(ir?.light&&channels)ir.aux=cropChannels(f,channels,ir,center);
-  return {storm,hour,radius,span,sky,mesh,ir,iceChannel:true,seed:f.seed};
+  // Keep the thermodynamic state at the time of observation. Never borrow
+  // the current storm's core or classification for an older overpass.
+  for(const key of ['warmCore','sustainedHeating','fieldHeating','convection','transition','subtropicality','wasLand','fieldHumidity','ambientPressure','ambientShear','shearAngle'])
+    if(s[key]!=null)storm[key]=s[key];
+  return {storm,hour,radius,span,sky,mesh,ir,iceChannel:true,seed:f.seed,seasonDay:f.seasonDay};
+}
+// An analysis reads one storm's columns, not the RGB/IR swath or the
+// profiles of neighbouring storms. Do this before structured cloning.
+export function compactObservation({ir,...frame}){
+  const match=p=>p.id===frame.storm.id;
+  const profile=ir?.profiles?.find(match)??ir?.aux?.meshes?.find(match);
+  if(profile?.inner)frame.inner=profile.inner;
+  frame.rmw=profile?.rm??frame.rmw??radiusOfMaximumWind(frame.storm);
+  return frame;
+}
+// Preserve the exact visible satellite material and parallax channels.
+// The volumetric camera needs neither the IR radiances nor their profiles.
+function reliefObservation(f){
+  const frame=compactObservation(f);
+  if(f.ir?.light&&f.ir?.aux){
+    const {light,width,height,aux}=f.ir;
+    frame.ir={light,width,height,aux};
+  }
+  return frame;
 }
 const size=frame=>frame.sky.byteLength+(frame.mesh?.data.byteLength||0)+(frame.ir?.samples.byteLength||0)
   +(frame.ir?.light?.byteLength||0)+(frame.ir?.aux?.pixels.byteLength||0)
@@ -83,6 +107,9 @@ export class CloudArchive{
       if(observer?.gl)channels??=visibleChannels(field,details,systems,observer.windData);
       frames.push(snapshot(field,s,details.patches.get(s.id),hour,observer,this.pending,profiles,channels));
     }
+    // Submit the full batch once. No CPU wait here; finish() unpacks it
+    // before the next observation, or immediately on save / export.
+    if(this.pending.length)observer.gl.flush();
     let live=0;
     for(const e of this.entries.values())if(!e.retired)live++;
     const max=Math.max(2,Math.floor(320/Math.max(1,live)));
@@ -135,13 +162,20 @@ export class CloudArchive{
     this.finish();this.trim();
     return this.entries.get(id)?.frames.slice()||[];
   }
-  read(field,details,system,hour,observer){
+  read(field,details,system,hour,observer,compact=false){
     this.finish();
     const frames=[...(this.entries.get(system.id)?.frames||[])];
     if(frames.length&&hour-frames.at(-1).hour<.02)frames.pop();
-    const profiles=observer?.gl?thermalColumns(field,details,observer.storms||[system],observer.width,observer.height):null;
+    if(compact===true||compact==='warm-core'){
+      const nest=details.patches.get(system.id);
+      const current=snapshot(field,system,nest,hour);
+      if(nest)current.inner=observeInner(nest);
+      frames.push(current);
+      return frames.map(compactObservation);
+    }
+    const profiles=compact!=='incline'&&observer?.gl?thermalColumns(field,details,observer.storms||[system],observer.width,observer.height):null;
     const channels=observer?.gl?visibleChannels(field,details,observer.storms||[system],observer.windData):null;
     frames.push(snapshot(field,system,details.patches.get(system.id),hour,observer,null,profiles,channels));
-    return frames;
+    return compact==='incline'?frames.map(reliefObservation):frames;
   }
 }

@@ -79,7 +79,9 @@
 #bulletin .observations b {font-size:25px;letter-spacing:-.03em}
 #bulletin .observations p {font-size:14px;color:#065eb1;margin:0;font-weight:540}
 #bulletin #basin {color:var(--muted);font-size:13px}
-#bulletin .name-actions {display:flex;align-items:center;justify-content:space-between;margin:2px 0 7px}
+#bulletin #assigned-name[hidden]{display:none}
+#assigned-name strong{font-weight:580;overflow-wrap:anywhere}
+#bulletin .name-actions {display:flex;align-items:center;justify-content:flex-end;margin:2px 0 7px}
 #bulletin button:not(.dismiss){border-radius:17px;color:var(--accent);font-size:14px;min-height:44px;font-weight:540;padding:0 12px}
 #bulletin button#issue {width:100%;font-size:16px;min-height:48px;color:white;background:var(--action)}
 #issued ol {margin:4px 0 0;padding:0;list-style:none}

@@ -8,7 +8,7 @@ A typhoon moves west across the Philippine Sea. Where did it take the most heat 
 
 Circling runs a global cyclone simulation on your device. Start with a random world or create a disturbance and steer it yourself. **All storms and satellite images here are simulated. This is not a forecast or live weather feed.**
 
-**[What's new in 1.0.17](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.17)** · [4K film · 2:18](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.17/Circling-1.0.17-4K.mp4) · [1080p film](https://github.com/BledLeng/typhoon-simulator-plain/releases/download/v1.0.17/Circling-1.0.17-1080p.mp4)
+**[Circling 1.0.18](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.18)** · [Warm core analysis, 2.5D and cloud changes](docs/1.0.18.md)
 
 ## Downloads
 
@@ -26,11 +26,15 @@ Open **Settings → Split view** to keep the storm list and layers beside the ma
 
 [![Haixing and the layer selector in split view](docs/views/en-split.jpg)](docs/views/en-split.jpg)
 
-Turn on **Weather agency**. You can also choose **Pause on detection**. Select a system, choose **Grade**, pick a name from its basin's list or leave it unnamed, then issue an advisory. Use **Review** to revise the grade later. The advisory belongs to this simulation. It does not change the model wind or pressure, and the history travels with your save.
+Turn on **Weather agency** and optionally **Pause on detection**. Select a system, choose **Grade**, then issue an advisory. The first grade with a threshold of at least 34 kt assigns the next available name for that basin. Previewing a grade does not use up a name. Choose **Review** to update the grade. Advisories stay with your save and do not change the simulated wind or pressure.
 
 [![Haixing, two advisories 24 simulated hours apart](docs/views/en-agency.jpg)](docs/views/en-agency.jpg)
 
-In the film, two runs start with the same 107 kt storm. After 24 simulated hours it reaches **123 kt** in the control run and weakens to **44 kt** after a strong shear event. In the second half you can watch a new eyewall develop over the Atlantic, then follow two other storms as they approach and move apart. [Scenes, setup and limitations](docs/1.0.17.md).
+## Look inside a storm
+
+Select a storm and open **Observations → Warm core analysis**. Switch between ATMS and AMSU-A at the same time step. A larger footprint can average the eye together with the surrounding eyewall. **Quality** measures how well the simulated scan resolves the core, not how strong the cyclone is.
+
+Open **2.5D view** to orbit around the same cloud field. Drag to change the angle, scroll or pinch to zoom. The relief comes from modeled cloud columns, not a measured three-dimensional volume. [How to read the plots and the new cloud model](docs/1.0.18.md).
 
 ## One storm, four questions
 
@@ -58,7 +62,7 @@ These four views show `01W` at **19:00 on day one**. The simulation used seed 11
 
 ## Make a plugin
 
-A `.tmod` is a UTF-8 JSON file that configures the satellite viewer. It cannot execute code, add new physics or fetch data. This example gives the same storm a wider view and just two infrared products.
+A `.tmod` is UTF-8 JSON that configures a built-in observation tool. It cannot run code, add physics or fetch data. The satellite example below widens the view and keeps just two infrared products.
 
 [Download wide-ir.tmod](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/wide-ir.tmod) · [View the file](examples/wide-ir.tmod) · [Built-in preset](dist/official-satellite.tmod)
 
@@ -77,21 +81,23 @@ A `.tmod` is a UTF-8 JSON file that configures the satellite viewer. It cannot e
 ```
 
 1. Download the file or save this block as `wide-ir.tmod`, not `wide-ir.tmod.txt`. Use a plain text editor. Change the ID before making your own copy.
-2. Choose **Home → Add plugin** and select the file. Select the globe to return to the map. Select a storm. With several plugins installed, open **Plugins → Wide infrared** in the storm bar. A single installed plugin opens directly.
+2. Choose **Home → Add plugin**, select the file, then select the globe. Choose a storm and open **Observations → Wide infrared** from the storm bar.
 3. Toggle **IR · OTT** and **IR · RB**. Scrub the lifetime slider or play at **6 fps**. Open **Share**, choose PNG or APNG, then expand **Save options** and confirm. APNG requires multiple frames.
 
 [![Wide infrared running on 01W with the RB palette and 6 fps selected](docs/views/en-plugin.jpg)](docs/views/en-plugin.jpg)
 
 | Key | Accepted values |
 | --- | --- |
-| `format`, `version`, `engine` | Keep `"circling.tmod"`, `1` and `"satellite"`. Unknown keys are rejected. |
+| `format`, `version`, `engine` | Use `"circling.tmod"`, `1` and `"satellite"` for this example. Unknown keys are rejected. |
 | `id` | 3–63 characters. Start with a lowercase ASCII letter, then use lowercase letters, digits, dots or hyphens. `circling.` is reserved. |
 | `name`, `nameEn` | Nonempty display names up to 50 characters. English falls back to `name` if `nameEn` is omitted. |
 | `products` | One or more unique entries: `cloud`, `ir-ott`, `ir-rbtop`, `convection`. Array order sets button order. The current layer is selected if available; otherwise the first entry is used. |
 | `fps` | Initial playback rate: `1, 2, 4, 6, 8, 12, 15, 24, 30`. This does not speed up the simulation. |
 | `extent` | Number from `0.7` to `1.6`. `1` is the standard view. A larger number covers more area. |
 
-Keep the file within **16 KiB**. **Manage plugins** lists up to 12 installations including the official preset. Remove the old copy before reimporting the same ID. The official preset can be restored there. For exact validation rules see [mods.js](dist/mods.js).
+For a sounder preset, [download warm-core.tmod](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/warm-core.tmod) or [read the manifest](examples/warm-core.tmod). Use `"engine": "warm-core"` and one or both of `"atms"` and `"amsu"` in `products`. Omit `fps` and `extent` entirely. 2.5D is built in and needs no manifest.
+
+Keep each file within **16 KiB**. **Manage plugins** allows up to 12 installations including the official presets. Remove the old copy before reimporting the same ID. You can restore the official presets there. See [mods.js](dist/mods.js) for validation.
 
 ## What the images measure
 

@@ -161,7 +161,7 @@ vec4 sampleSky(sampler2D sky,sampler2D columns,int offset,vec2 p,float age,out v
     // Warm-core subsidence ventilates the high canopy. Actual low-level
     // condensate may remain below the inversion; no painted eye circle.
     float strength=weight*max(smoothstep(.008,.16,cloud+ice),sqrt(inner));
-    wall=mix(wall,vec4(shell,low,inner,strength),share);
+    wall=mix(wall,vec4(shell,low*weight,inner,strength),share);
     volume=mix(volume,sampleVolume,share);
     fidelity=mix(fidelity,coreQuality,share);
     relief=mix(relief,columnHeight,share);
@@ -223,7 +223,7 @@ vec3 anvilCurrent(vec2 p,vec2 wind){
 void main(){
   vec2 p=plane.xy+screen*plane.zw;
   float cs=1./cosh(p.y);
-  float light=diurnal==0.?1.:smoothstep(-.06,.16,cs*sun.z*cos(p.x-sun.x)-tanh(p.y)*sun.y);
+  float light=diurnal==0.?1.:smoothstep(-.10452846,.10452846,cs*sun.z*cos(p.x-sun.x)-tanh(p.y)*sun.y);
   float resolved=1.-smoothstep(4.,22.,scale*cs);
   vec4 e0,e1,w0,w1,j0,j1;vec3 m0,m1;
   float z0,z1,k0,k1;
@@ -238,9 +238,13 @@ void main(){
   vec3 volume=mix(f0,f1,phase);
   float fidelity=mix(k0,k1,phase);
   vec4 src=mix(a,b,phase);
-  if(light*resolved<.001){result=src;columnData=vec4(0.);return;}
+  if(resolved<.001){result=src;columnData=vec4(0.);return;}
   vec4 env=mix(e0,e1,phase),wall=mix(w0,w1,phase);
+  // A missing nest has no meaningful relative coordinates. Feather its
+  // influence, not the cyclone's position from/to the origin of the map.
+  float h0=step(.000001,abs(m0.z)),h1=step(.000001,abs(m1.z));
   vec3 motion=mix(m0,m1,phase);
+  if(h0!=h1)motion.xy=h0>0.?m0.xy:m1.xy;
   vec2 km=p*6371.;
   // Hand over moving parcels smoothly, never reseed per display frame.
   vec2 v=env.xy*255.-128.;
@@ -256,7 +260,7 @@ void main(){
   float strain=smoothstep(2.,36.,speed)*smoothstep(45.,195.,radius);
   vec4 feeder=hasNest?mix(ambient,rainCells(motion,time),smoothstep(.001,.042,abs(motion.z))):ambient;
   tex=mix(tex,feeder,(.48+.32*local.x)*strain);
-  vec4 outflow=mix(j0,j1,phase);
+  vec4 outflow=h0==h1?mix(j0,j1,phase):(h0>0.?j0:j1);
   float plume=smoothstep(.001,.024,abs(motion.z))*smoothstep(7.,48.,outflow.w)
     *smoothstep(.03,.16,volume.z+.069*smoothstep(.43,.70,env.w));
   vec3 ice=plume>.001?outflowStreak(motion,outflow,time):vec3(0.);
@@ -281,7 +285,11 @@ void main(){
     vec4 far=skyAt(parcel);
     src=mix(src,up*.68+far*.32,veil*(.42+.19*tex.z));
   }
-  float opacity=mix(src.a,wall.x,max(fidelity,wall.w*(.76+.24*sqrt(wall.z))));
+  // At night the observer encodes a translucent clear-sky backing. Remove
+  // it before processing parcels or a clear ocean becomes a sheet of cloud.
+  float clearSky=.82*(1.-light);
+  float sourceCloud=clamp((src.a-clearSky)/(1.-clearSky),0.,1.);
+  float opacity=mix(sourceCloud,wall.x,max(fidelity,wall.w*(.76+.24*sqrt(wall.z))));
   // Small parcels can break a translucent margin, never emboss a solid
   // anvil. Preserve the observer's cloud-top illumination and cast shadows.
   // Separate the bright diffusely scattering shield from fields of
@@ -313,16 +321,17 @@ void main(){
   float icePath=min(.81*path,.72*volume.z+plume*fingersIce*.59*opacity);
   float sheets=exp(clamp(1.1*ice.x+1.13*ice.y+.64*ice.z-.19,-3.3,1.15));
   float liquid=path-icePath;
-  float variation=1.01*pocket+.53*puffs.y+.37*tex.w+.48*tex.y;
-  float plumePath=exp(clamp(1.13*variation-.41,-3.4,1.21));
-  float scatter=mix(.22,.81,smoothstep(.11,.75,opacity));
+  float variation=.65*pocket+.31*puffs.y+.28*tex.w+.39*tex.y;
+  float plumePath=exp(clamp(.98*variation-.16,-2.9,1.17));
+  float scatter=mix(.54,.88,smoothstep(.06,.79,opacity));
   float clump=exp(clamp(1.01*puffs.y+1.05*tex.z-.21,-2.,.98));
   float energy=smoothstep(.27,.78,2.*relief+.46*attached+env.w*.57+.39*tex.y);
   float high=icePath*mix(clump,sheets,plume)+liquid*scatter*mix(plumePath,clump,.18+.27*opacity);
   float convectiveLift=smoothstep(.2,.61,relief);
   float lofted=max(convectiveLift,.63*smoothstep(.57,.91,env.w));
-  float optical=mix(1.-exp(-high*(.53+.47*energy)),opacity,1.-margin);
-  optical+=smoothstep(.43,.89,opacity+.081*tex.w)*(.23+.32*energy+.28*lofted)*(1.-optical);
+  float towers=smoothstep(.19,.68,relief)*smoothstep(.34,.74,opacity);
+  float optical=mix(1.-exp(-high*(.53+.47*energy+.41*towers)),opacity,1.-margin);
+  optical+=optical*(1.-optical)*(.08+.16*energy+.14*lofted)*smoothstep(.13,.9,opacity);
   float supply=env.z*(1.+.9*feeder.x+.76*tex.y);
   float moist=smoothstep(.03,.67,supply+.41*tex.w+.83*opacity+.28*feeder.x);
   float breakup=smoothstep(.025,.39,opacity)*(1.-smoothstep(.29,.81,opacity));
@@ -330,13 +339,13 @@ void main(){
   float band=smoothstep(-.18,.27,.65*puffs.y+.82*feeder.y+.57*tex.y+.33*tex.x+.15*(moist-.65));
   float parcels=wet*(.37+1.06*band);
   float head=max(0.,parcels-.145+.073*band+.021*moist+.03*breakup);
-  float returns=.95*(1.-exp(-head*(16.4+19.*breakup)));
+  float returns=.70*(1.-exp(-head*(7.5+7.*breakup)));
   float below=1.-smoothstep(.11,.72,opacity);
-  float cover=mix(.74+.21*smoothstep(.22,.82,opacity+.24*tex.z),.96,attached);
+  float cover=mix(.68+.25*smoothstep(.16,.82,opacity+.24*tex.z),.87,attached);
   float lower=returns*margin*(1.-fidelity)*moist*below*cover;
   float exposed=(1.-fidelity)*margin*smoothstep(.026,.26,opacity)*(1.-smoothstep(.38,.74,opacity));
   float humidity=smoothstep(.08,.68,env.z+.34*opacity);
-  float tower=1.-exp(-18.*max(0.,parcels-.022+.01*tex.z));
+  float tower=1.-exp(-7.4*max(0.,parcels-.027+.01*tex.z));
   float parcel=smoothstep(-.21,.25,.63*feeder.y+.77*tex.y+.66*puffs.y-.37*tex.w);
   lower+=(1.-lower)*exposed*tower*mix(.3,1.,humidity)*(.43+.57*parcel);
   float bulk=clamp(.46+1.23*pocket+.63*puffs.y+.51*feeder.w,0.,1.);
@@ -360,55 +369,31 @@ void main(){
     arc+=crossWind.xz*11.2;
     vec3 lanes=octaves(arc+vec2(43.,21.),8.3).gba;
     vec3 threads=octaves(arc+lanes.yz*6.,3.35).gba;
-    vec2 feederWind=flow*(1.+.54*lanes.y)+tangent*(.66*u*lanes.z+14.*ice.x);
-    vec2 back=feederWind*min(1.12,.31*radius/max(5.,u))/6371.;
-    vec2 cloudFoot=p+.0016*tex.zw;
-    float head=skyAt(cloudFoot-back*.59).a;
-    float prev=skyAt(cloudFoot-back*1.74).a;
-    float old=skyAt(cloudFoot-back*2.91).a;
-    float driver=.55*head+.30*prev+.15*old;
-    float flux=clamp(.71+1.65*crossWind.x+.79*lanes.z+.38*threads.x+.45*dot(normal,outflow.xy)/(3.+length(outflow.xy)),0.,1.);
-    float density=smoothstep(.17,.86,head+.13*threads.x+.09*local.y);
-    float frozen=smoothstep(.19,.96,driver)*smoothstep(.30,.78,env.w+.3*driver);
-    float sheetDepth=.84+1.69*lanes.x+1.32*crossWind.z+.89*threads.z+.36*ice.y+.53*density;
-    float entrain=clamp(sheetDepth,.04,1.84);
+    // Redistribute only the transported optical path. Screen alpha in a
+    // distant column includes night tint AND low clouds: neither contains
+    // information about ice arriving in this column.
     vec3 front=shearCloud(motion,outflow,7.*lanes.zy+2.*tex.xy+12.*crossWind.xy,scale*cs);
-    float gate=smoothstep(.15,.93,frozen+.13*threads.z)*(1.-fidelity)*smoothstep(128.,400.,radius)*aloft;
-    // The warm sector can support a sheet of ice even between individual
-    // low-level plumes. Inflow slots expose the moving marine cells.
-    float strength=clamp(.57+1.03*front.x+.94*front.z+.43*ice.y+.23*threads.y,0.,1.);
-    float exposedSky=aloft*(1.-dense)*(1.-fidelity)*smoothstep(136.,454.,radius);
-    float liftEdge=smoothstep(.36,.94,strength+tex.x*.28+front.y*.46);
-    float yaw=dot(normal,outflow.xy)*inversesqrt(3.24+dot(outflow.xy,outflow.xy));
-    float conduit=smoothstep(-.62,.68,yaw+.79*crossWind.z+.41*lanes.z);
-    float erosion=smoothstep(.07,.85,.44*(1.-flux)+.29*(1.-density)+.18*(1.-driver)+.24*crossWind.x-.43*yaw);
-    float corridor=smoothstep(130.,553.,radius);
-    float discharge=corridor*conduit*aloft*(1.-fidelity);
-    float deepPush=smoothstep(.26,.91,driver)*discharge*smoothstep(.27,.62,env.w+.1*driver);
-    float dryMass=exposedSky*erosion*(1.-liftEdge);
-    optical*=1.-.68*exposedSky*(1.-conduit)*smoothstep(.25,.88,erosion)*(1.-.75*liftEdge);
-    optical*=1.-dryMass*.46;
-    float headwall=smoothstep(-.08,.22,front.z+.56*threads.z+.36*ice.y+.24*tex.y);
-    float coast=exposedSky*(.23+.77*erosion)*headwall;
-    float condense=max(0.,parcels-.039-.042*tex.z);
-    lower+=(1.-lower)*coast*moist*(1.-exp(-49.*condense));
-    lower*=1.-dryMass*.43;
-    float channel=mix(.022,1.55,strength);
-    optical*=1.-gate*(1.-dense)*(1.-smoothstep(.02,.62,strength))*.18;
-    entrain=mix(entrain,max(.012,entrain*channel),gate);
-    float shroud=aloft*frozen*(1.-fidelity)*smoothstep(46.,162.,radius)*entrain;
-    float extinction=(1.21-.4*erosion)*shroud*mix(.13,1.,flux)
-      +1.34*deepPush*(1.+.18*front.x+.19*ice.z);
-    optical+=(1.-optical)*(1.-exp(-max(0.,extinction)));
+    float jetFlux=dot(normal,outflow.xy)/(8.+length(outflow.xy));
+    float shear=length(outflow.xy)/(22.+length(outflow.xy));
+    float exposure=aloft*(1.-fidelity)*smoothstep(46.,174.,radius)*(1.-.83*dense);
+    float fibre=.80*front.x+.39*front.z+.89*lanes.z+.67*crossWind.z+.43*threads.y+.46*ice.y;
+    float depth=clamp(.81+.35*jetFlux+.21*shear+fibre,.12,1.93);
+    float veilPath=min(path,.84*volume.z+.40*plume*path);
+    // Prefer long, optically thin streaks in the exhaust. The density
+    // comes from transported ice; texture cannot fill a clear column.
+    float strand=smoothstep(-.49,.39,.77*lanes.x+.53*front.x+.36*threads.y+.52*ice.x+.41*fibre);
+    float loft=(1.-exp(-veilPath*depth*(.74+1.73*strand)))*(1.-optical);
+    optical+=loft*exposure;
+    optical*=1.-exposure*.34*smoothstep(.08,.91,-fibre-.32*jetFlux)*(1.-smoothstep(.32,.88,opacity));
   }
   if(wall.y>0.&&opacity<.998){
     float cells=boundaryRolls(motion.xy,motion.z*1.62,time);
-    float path=wall.y*max(wall.w,fidelity)*exp(4.18*cells-.61);
+    float path=wall.y*mix(.43,1.,max(fidelity,vent))*exp(2.62*cells-.27);
     lower+= (1.-lower)*(1.-exp(-6.4*path));
   }
   vec3 color=mix(vec3(.81,.83,.88),src.rgb/max(.01,src.a),smoothstep(.015,.19,src.a));
   float shield=max(dense,smoothstep(.49,.94,optical));
-  color=mix(color,vec3(1.,.996,.981),max(.765*shield,.56*fidelity));
+  color=mix(color,vec3(.987,.992,1.),max(.596*shield,.51*fidelity));
   // A coherent updraft lifts the anvil, rather than embossing every tiny
   // ice crystal. Retain a little fine relief on the steep inner slopes.
   float lift=smoothstep(.27,.74,relief)*optical;
@@ -421,13 +406,13 @@ void main(){
   float lowLit=1.-.23*max(0.,-side)/(max(.31,scale*cs)+abs(side));
   float slope=dot(vec2(dFdx(z),-dFdy(z)),lit)*12./max(.65,scale*cs);
   float depth=mix(.065,.008,shield)*(tex.x+.52*tex.z+.45*tex.w);
-  float brightness=.977+.03*lofted-.019*vent+depth+.014*turrets;
+  float brightness=.964+.024*lofted-.019*vent+depth+.014*turrets;
   float upwelling=smoothstep(.45,.99,opacity);
   float reflectance=smoothstep(.23,.82,relief);
 
   float mound=attached*(textureLod(grain,(motion.xy+vec2(17.,38.)*time)/13842.,0.).g-.5);
-  brightness+=shield*(.021*tex.x+.011*tex.y-.031+.051*(reflectance-.42)+.035*mound);
-  brightness+=.015*upwelling;
+  brightness+=shield*(.023*tex.x+.013*tex.y-.048+.087*(reflectance-.42)+.052*mound);
+  brightness+=.011*upwelling;
   brightness+=.006*volume.y+.004*wall.w*shield-.017*tex.y*(1.-lofted);
   brightness+=plume*(.062*ice.x+.036*ice.y)*(.08+.92*(1.-dense));
   vec3 roof=clamp(color*brightness+mix(.149,.087,shield)*slope/(1.+abs(slope)),0.,1.)*optical;
@@ -440,13 +425,31 @@ void main(){
     /max(.001,length(lit));
   float wallLight=smoothstep(.04,.79,optical+.38*volume.x);
   float haze=max(vent,fidelity)
-    *(.235+.16*wallLight+.107*scattered+.10*lower)*(1.-lower);
+    *(.092+.083*wallLight+.087*scattered+.105*lower)*(1.-lower);
   vec3 lowColor=mix(vec3(.993,.985,.962),vec3(.91,.935,.962),fidelity)*lowLit;
   vec3 base=(lowColor*lower+haze*vec3(.96,.97,1.))*(1.-optical);
   lower=clamp(lower+haze,0.,1.);
-  roof=mix(roof,vec3(optical),.7*fidelity*smoothstep(-.45,.34,scattered));
+  roof=mix(roof,vec3(optical),.22*fidelity*smoothstep(-.45,.34,scattered));
   roof+=optical*(1.-optical)*(1.-fidelity)*vec3(.130,.037,-.068);
-  result=mix(src,vec4(roof+base,optical+lower*(1.-optical)),resolved*light);
+  vec4 composed=vec4(roof+base,optical+lower*(1.-optical));
+  if(light<1.){
+    // Retain the measured thermal return. Redistribute cloud cover and
+    // brightness within a footprint using the same moving columns as by day.
+    // No visible-light cast shadows or white daylight fill at night.
+    vec3 sea=vec3(6.,17.,32.)/255.;
+    vec3 measured=(src.rgb-sea*clearSky*(1.-sourceCloud))/max(.045,sourceCloud);
+    float observed=clamp((measured.r-.404)/.545,0.,1.);
+    float column=mix(clamp(relief,0.,1.),volume.x,volume.y);
+    float cloudTop=mix(observed,column,.35*max(wall.w,fidelity));
+    float detail=(.058*tex.x+.035*tex.z+.027*tex.w+.06*turrets)*(.95-.42*shield);
+    float cold=clamp(cloudTop+detail,0.,1.);
+    vec3 tint=(vec3(103.,120.,145.)+cold*vec3(139.,126.,105.))/255.;
+    float highCover=clamp(mix(sourceCloud,optical,.92)*mix(1.,.45+.55*cold,fidelity),0.,1.);
+    highCover=max(highCover,lower*.28*(1.-optical));
+    vec4 night=vec4(tint*highCover+sea*.82*(1.-highCover),.82+.18*highCover);
+    composed=mix(night,composed,light);
+  }
+  result=mix(src,composed,resolved);
   // A shallow moving cell underneath the shield cannot punch a trench
   // through the overlying ice. Only a ventilated core lowers the canopy.
   float canopy=env.w*20.*(1.-max(vent,fidelity*(1.-optical)));
@@ -557,8 +560,8 @@ void main(){
 }`;
 
 export class SatelliteView{
-  constructor(seed,local=false){
-    const canvas=this.canvas=document.createElement('canvas');
+  constructor(seed,local=false,surface=null){
+    const canvas=this.canvas=surface??document.createElement('canvas');
     const g=this.g=canvas.getContext('webgl2',{antialias:false,alpha:true,premultipliedAlpha:true,depth:false,stencil:false});
     if(!g)throw Error('WebGL2 not supported');
     const build=source=>{
@@ -574,6 +577,7 @@ export class SatelliteView{
       return program;
     };
     this.local=local;
+    if(local)this.buildPass=build;
     this.straightBitmap=!local&&straightBitmapUpload(g);
     this.program=build(local?fragment.replace('#version 300 es','#version 300 es\n#define LOCAL_FOOTPRINT'):fragment);
     this.lighting=build(illumination);
@@ -718,7 +722,7 @@ export class SatelliteView{
     g.useProgram(this.lighting);camera(this.lightUniforms);
     g.uniform1f(this.lightUniforms.pad,pad);
     g.drawArrays(g.TRIANGLES,0,3);
-    ctx.drawImage(c,0,0,width,height);
+    if(ctx)ctx.drawImage(c,0,0,width,height);
   }
   dispose(){this.g.getExtension('WEBGL_lose_context')?.loseContext()}
 }

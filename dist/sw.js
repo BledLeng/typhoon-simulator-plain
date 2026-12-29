@@ -1,6 +1,6 @@
 // Only this distribution's immutable paths are eligible. Check the live
 // server first so edits on the local development port are visible on reload.
-const cacheName = 'circling-atlas-41';
+const cacheName = 'circling-atlas-44';
 const paths = new Set([
   "preferences.js", "workspace.js", "workspace.css", "agency.js", "desk.js",
   "app.js", "device.js", "touch.css", "instruments.css",
@@ -8,6 +8,8 @@ const paths = new Set([
   "surface-normals.generated.js", "polar-ice.generated.js", "sea-ice.js", "weather-scales.js",
   "wind-field.js", "wind-view.js", "event-composer.js", "events.css",
   "interaction.js","interaction.css","plate-viewer.js",
+  "observatory.js", "column-reader.js", "warm-core.js", "sounder-chart.js", "official-warm-core.tmod",
+  "incline.js", "slant-render.js", "thunder.js", "thunder.wav",
   "studio.js", "coffee.js", "studio.css", "orbit.js", "orbit.webp", "earth.webp", "official-satellite.tmod",
   "observation-time.js", "infrared-archive.js", "thermal-view.js",
   "field-checkpoint.js", "saves.js", "save-store.js",
@@ -51,7 +53,7 @@ const paths = new Set([
   "eye.generated.js",
   "geography.js",
   "i18n.js",
-  "icon-192.png",
+  "icon-192.png", "favicon.svg",
   "icon-512.png",
   "index.html",
   "inflow.js",

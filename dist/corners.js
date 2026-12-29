@@ -1,6 +1,6 @@
 import {corners,contract} from './uikit-g2.js';
 
-if(contract!=='uikit.web-g2/1')throw new Error('Incompatible UIKit geometry');
+if(contract!=='uikit.web-g2/2')throw new Error('Incompatible UIKit geometry');
 const root=document.documentElement.style;
 root.setProperty('--thumb-shape',corners.css(29,24,12));
 root.setProperty('--grab-shape',corners.css(36,5,2.5));

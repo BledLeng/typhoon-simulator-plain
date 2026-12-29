@@ -362,6 +362,20 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                               throw Error(selector+' '+$('.studio-notice').textContent);
                             };
                             (await wait('#storm-mods button')).click();
+                            (await wait('#studio.plugin-picker [data-engine=warm-core]')).click();
+                            const scan=await wait('.scan-stage canvas[data-product=atms]');
+                            if(!(+scan.dataset.quality>0&&+scan.dataset.quality<=100))throw Error('Invalid quality');
+                            (await wait('.reading .choices button:nth-child(2)')).click();
+                            await wait('.scan-stage canvas[data-product=amsu]');
+                            $('#studio-close').click();
+                            (await wait('#storm-mods button')).click();
+                            (await wait('#studio.plugin-picker [data-engine=incline]')).click();
+                            const slope=await wait('.scan-stage canvas[data-render]');
+                            if(!slope.width||!slope.height)throw Error('No inclined view');
+                            window.slantBackend=slope.dataset.render;
+                            $('#studio-close').click();
+                            (await wait('#storm-mods button')).click();
+                            (await wait('#studio.plugin-picker [data-engine=satellite]')).click();
                             (await wait('.plate-preview canvas')).parentElement.click();
                             return !!$('#plate-viewer[open] canvas');
                             """
@@ -378,7 +392,8 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                             if let problem = try await view.evaluateJavaScript("window.testRendererError || ''") as? String, !problem.isEmpty {
                                 fail("Cloud renderer: " + problem);return
                             }
-                            print("PASS: bundled map, module worker, \(renderer), pause, OTT, snow, cold air, precipitation, isolated save/load/delete, satellite viewer and native zoom")
+                            let slant = try await view.evaluateJavaScript("window.slantBackend") as? String ?? "unavailable"
+                            print("PASS: bundled map, module worker, \(renderer), pause, OTT, snow, cold air, precipitation, isolated save/load/delete, ATMS/AMSU-A, 2.5D \(slant), satellite viewer and native zoom")
                         } catch { fail("Save test: \(error)");return }
                         exit(0)
                     }

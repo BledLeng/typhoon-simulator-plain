@@ -1,3 +1,5 @@
+import {monthlyClimate} from './basin-climate.js';
+
 // Reconstruct outbreaks from seed and simulated time, not render ticks or the
 // storm RNG. The main thread and the solver share the same half-degree DEM.
 const terrains = new WeakMap();
@@ -37,19 +39,87 @@ const sources = [
 ];
 const stride=81, rows=48, slotHours=144;
 const caches=new WeakMap();
+const sectors=new WeakMap();
+// Conservative 10-degree bins: retain exact distances, arrival time,
+// interpolation and accumulation order in coldAt. Edges wrap at ±180°.
+function indexWaves(events){
+  if(events.length<4)return;
+  const bins=Array.from({length:648},()=>[]);
+  for(const e of events){
+    const reach=39*(e.pitch||1)+5;
+    for(let row=0;row<18;row++){
+      const y=(e.lat-(row*10-85))*e.sign;
+      if(y<-(e.manual?e.width:9)-5||y>=rows+4)continue;
+      for(let i=0;i<36;i++){
+        const delta=((i*10+5-e.lon+540)%360+360)%360-180;
+        if(Math.abs(delta)<=reach)bins[row*36+i].push(e);
+      }
+    }
+  }
+  sectors.set(events,bins);
+}
+function unchanged(prev,env,slot){
+  if(!prev||prev.slot!==slot||prev.seed!==env.seed||
+    prev.seasonDay!==env.seasonDay||prev.airOffset!==env.airOffset||
+    prev.seaTemperature!==env.seaTemperature||prev.shear!==env.shear||
+    prev.polarStrength!==env.polarStrength||prev.coldSurge!==env.coldSurge)return false;
+  let j=0;
+  for(const p of env.events||[]){
+    if(p.type!=='cold')continue;
+    const q=prev.pulses[j++];
+    if(!q||p.start!==q.start||p.lat!==q.lat||p.lon!==q.lon||p.drop!==q.drop||
+      p.radius!==q.radius||p.intensity!==q.intensity)return false;
+  }
+  return j===prev.pulses.length;
+}
+// Only a numerical noise floor, not a stop time. Resolve the reservoir
+// until even the least mixed path cannot deliver a detectable anomaly.
+const threshold=.02, minLoss=.013;
+const longestTransit=111.2*(rows-1)/24;
+const slotsBack=Math.ceil((Math.log(50/threshold)/minLoss+longestTransit+24)/slotHours);
+function exchange(e,env,lon,lat,day){
+  const normal=monthlyClimate(lon,lat,day);
+  const tropics=ramp((43-Math.abs(lat))/25);
+  const shift=((env.seaTemperature??29)-29)*tropics;
+  const air=normal.air+(env.airOffset??0)+.67*shift;
+  const open=normal.sst==null?0:1-normal.ice;
+  const sea=(normal.sst??air)+.42*(env.airOffset??0)+shift;
+  const contrast=Math.max(0,sea-air+e.drop*.65);
+  const insolation=ramp((air+22)/44);
+  const coupling=(.005+.016*insolation)*(1-open)+open*(.019+.0013*contrast);
+  const mixing=.003+.00033*Math.max(0,(env.shear??7)+normal.shear-7)+.03/(2+e.width);
+  return minLoss+(mixing+coupling)*Math.sqrt(1100/e.depth);
+}
+const distanceToEdge=(e,j)=>Math.max(0,j-(e.manual?e.width*.38:0));
+const travel=(e,j,cost)=>111.2*distanceToEdge(e,j)/e.speed+cost*2.1;
+const decay=(t,rise)=>{const d=Math.max(0,t-rise);return d*d/(d+.65*rise)};
+const retention=(t,rise,rate)=>Math.exp(-rate*decay(t,rise));
+const significant=(e,age)=>age<=longestTransit || e.drop*retention(age-longestTransit,e.rise,minLoss)>=threshold;
 
 // March a shallow cold pool down successive latitude rows. Each column
 // receives the least-cost upstream path: climb ridges, or arrive later via
 // an adjacent pass. Costs accumulate, so air does not reappear in the lee.
-function route(event,terrain) {
+function route(event,terrain,env) {
   const costs=new Float32Array(rows*stride);
+  const rates=new Float32Array(costs.length),loss=new Float32Array(costs.length);
   const {lon,lat,sign,drift,depth,pitch=1}=event;
+  // Integrate heat uptake down the selected route, including time spent
+  // stalled on the upslope. Interpolate the coarse climate grid along rows.
+  for(let y=0;y<rows;y++){
+    const row=y*stride, latitude=lat-sign*y;
+    const day=(env.seasonDay??240)+(event.start+travel(event,y,0))/24;
+    for(let x=0;x<stride;x+=4){
+      const i=row+x;
+      rates[i]=exchange(event,env,lon+(x-40)*pitch,latitude,day);
+      if(x)for(let k=1;k<4;k++)rates[i-k]=rates[i]+k*.25*(rates[i-4]-rates[i]);
+    }
+  }
   for(let y=1;y<rows;y++){
     const row=y*stride, north=row-stride, latitude=lat-sign*y;
     for(let x=0;x<stride;x++){
       const longitude=lon+(x-40)*pitch;
       const h=heightAt(terrain,longitude,latitude);
-      let best=Infinity;
+      let best=Infinity,source=north+x;
       for(let step=-1;step<=1;step++){
         if(x-step<0||x-step>=stride)continue;
         const from=heightAt(terrain,longitude-step*pitch,latitude+sign);
@@ -58,23 +128,36 @@ function route(event,terrain) {
         const turn=step*pitch-drift;
         const cost=costs[north+x-step]+.22*turn*turn+1.9*obstacle*obstacle
           +.14*Math.max(0,h/depth-1);
-        best=Math.min(best,cost);
+        if(cost<best){best=cost;source=north+x-step}
       }
       costs[row+x]=best;
+      const hTrip=travel(event,y,best)-travel(event,y-1,costs[source]);
+      // The cold tongue is replenished while advancing, but open seas
+      // erode it faster than frozen ground or pack ice.
+      loss[row+x]=loss[source]+hTrip*(.0045+.115*((rates[source]+rates[row+x])*.5-minLoss));
     }
   }
-  return costs;
+  return {costs,loss,rates};
 }
 
 export function outbreaks(env,hours,terrain=flat) {
   const slot=Math.floor(hours/slotHours);
-  const key=[env.seed,env.seasonDay,env.polarStrength,env.coldSurge,slot,env.revision].join(':');
   const old=caches.get(terrain);
-  if(old?.key===key && old.env===env && old.manual===env.events)return old.events;
+  if(unchanged(old,env,slot))return old.events;
+  const {seed,seasonDay,airOffset,seaTemperature,shear,polarStrength,coldSurge}=env;
+  const climate=[seasonDay,airOffset,seaTemperature,shear].join(':');
   const events=[];
+  function add(e){
+    e.rise=Math.min(12,Math.max(3,e.width*36/e.speed));
+    if(!significant(e,slot*slotHours-e.start))return;
+    const prev=old?.climate===climate&&old.events.find(a=>a.start===e.start&&a.lon===e.lon&&a.lat===e.lat
+      &&a.drop===e.drop&&a.drift===e.drift&&a.speed===e.speed&&a.width===e.width&&a.manual===e.manual);
+    if(prev)events.push(prev);
+    else events.push(Object.assign(e,route(e,terrain,env)));
+  }
   for(let i=0;i<sources.length;i++){
     const [x,y,d,marine=1]=sources[i],sign=Math.sign(y);
-    for(let s=slot-2;s<=slot;s++){
+    for(let s=slot-slotsBack;s<=slot;s++){
       const r=k=>draw(env.seed,s,i,k);
       const start=(s+.08+.84*r(0))*slotHours;
       const day=(env.seasonDay??240)+start/24;
@@ -85,59 +168,77 @@ export function outbreaks(env,hours,terrain=flat) {
       const drop=(8+14*r(2))*strength*marine;
       const e={start,sign,lat:y+Math.round((r(8)-.5)*8),lon:x+Math.round((r(3)-.5)*26),drop,
         drift:d+(r(4)-.5)*.55,speed:29+18*r(5),width:8+6*r(6),
-        depth:650+drop*44,duration:40+44*r(7)};
-      const prev=old?.events.find(a=>a.start===start&&a.lon===e.lon&&a.lat===e.lat&&a.depth===e.depth&&a.drift===e.drift);
-      e.costs=prev?.costs??route(e,terrain);
-      events.push(e);
+        depth:650+drop*44};
+      add(e);
     }
   }
   for(const pulse of env.events||[]){
-    if(pulse.type!=='cold'||!(pulse.drop>0))continue;
-    const {start,lon,lat,duration,drop,radius}=pulse;
-    if(start+duration<slot*slotHours)continue;
+    if(pulse.type!=='cold')continue;
+    const {start,lon,lat,drop=12*(pulse.intensity??1),radius=1200}=pulse;
+    if(!(drop>0))continue;
     const sign=lat<0?-1:1;
-    const e={start,lon,lat,sign,duration,drop,manual:true,depth:620+drop*44,
+    const e={start,lon,lat,sign,drop,manual:true,depth:620+drop*44,
       drift:.28*Math.sin(lon*rad+start/192),width:radius/111.2,speed:24+Math.sqrt(drop)*4};
     // Keep the propagation corridor wide enough in kilometres near
     // either pole. Longitude spacing must also apply to the DEM lookup.
     e.pitch=Math.min(4.6,Math.max(1,e.width*1.7/(30*Math.cos(lat*rad))));
-    const prev=old?.events.find(a=>a.manual&&a.start===start&&a.lon===lon&&a.lat===lat&&a.drop===drop&&a.pitch===e.pitch);
-    e.costs=prev?.costs??route(e,terrain);
-    events.push(e);
+    add(e);
   }
-  caches.set(terrain,{key,events,env,manual:env.events});
+  indexWaves(events);
+  const pulses=(env.events||[]).filter(p=>p.type==='cold').map(p=>({...p}));
+  caches.set(terrain,{slot,seed,seasonDay,airOffset,seaTemperature,shear,polarStrength,coldSurge,pulses,events,climate});
   return events;
+}
+
+function interpolate(d,k,a,b){
+  return ((1-a)*d[k]+a*d[k+1])*(1-b)+((1-a)*d[k+stride]+a*d[k+stride+1])*b;
+}
+function strength(e,lag,cross,y,j,dx,cost,loss,rate){
+  const poleward=e.manual?e.width:9;
+  const taper=ramp((y+poleward)/poleward)*ramp((47-j)/14)*ramp((39-Math.abs(dx))/8);
+  const mixing=loss+.24*cost+cross*cross+rate*decay(lag,e.rise);
+  return e.drop*taper*ramp(lag/e.rise)*Math.exp(-mixing);
+}
+// Remaining reservoir anywhere in the advancing footprint. Include
+// incoming air when the original source has already warmed up.
+export function coldState(e,hours){
+  const age=hours-e.start;
+  if(age<0||!significant(e,age))return {active:false,remaining:0};
+  let remaining=0,incoming=0;
+  for(let j=0;j<47;j++){
+    const width=e.manual?e.width/Math.max(.08,Math.cos((e.lat-e.sign*j)*rad)):e.width;
+    for(let x=2;x<79;x+=2){
+      const i=j*stride+x,dx=x-40,c=e.costs[i],t=age-travel(e,j,c);
+      const cross=(dx*(e.pitch||1)-j*e.drift)/width;
+      const v=strength(e,Math.max(e.rise,t),cross,j,j,dx,c,e.loss[i],e.rates[i]);
+      if(t<e.rise)incoming=Math.max(incoming,v);
+      remaining=Math.max(remaining,v*ramp(t/e.rise));
+    }
+  }
+  return {active:Math.max(incoming,remaining)>=threshold,remaining};
 }
 
 export function coldAt(events,lon,lat,hours) {
   let drop=0,edge=0,u=0,v=0;
-  for (const e of events) {
+  const bins=sectors.get(events);
+  const row=Math.floor((lat+90)*.1),col=Math.floor((lon%360+360)%360*.1);
+  const candidates=bins&&row>=0&&row<18?bins[row*36+col]:events;
+  for (const e of candidates) {
     const age=hours-e.start;
     const y=(e.lat-lat)*e.sign;
-    if(age<0||age>(e.manual?e.duration:280)||y < -(e.manual?e.width:9)||y>=rows-1)continue;
+    if(age<0||y < -(e.manual?e.width:9)||y>=rows-1)continue;
     const distance=((lon-e.lon+540)%360+360)%360-180;
     const dx=distance/(e.pitch||1);
     if(Math.abs(dx)>=39)continue;
-    const x=dx+40, j=Math.max(0,y), k=Math.floor(j)*stride+Math.floor(x);
-    const a=x%1,b=j%1,c=e.costs;
-    const cost=((1-a)*c[k]+a*c[k+1])*(1-b)+((1-a)*c[k+stride]+a*c[k+stride+1])*b;
-    const lag=age-111.2*(e.manual?Math.max(0,j-e.width*.38):j)/e.speed-cost*2.1;
-    if(lag<=0||lag>=e.duration)continue;
-    if(e.manual){
-      const cross=(distance-j*e.drift)*Math.cos(lat*rad)/e.width;
-      const rise=Math.min(7,e.duration*.27);
-      const amplitude=e.drop*Math.exp(-cross*cross-.24*cost-Math.max(0,j-e.width*.38)/32)
-        *ramp((y+e.width)/e.width)*ramp((47-j)/14)*ramp((39-Math.abs(dx))/8);
-      const pulse=amplitude*ramp(lag/rise)*ramp((e.duration-age)/Math.min(15,e.duration*.3));
-      edge=Math.max(edge,pulse*ramp((rise+12-lag)/10));
-      if(pulse>drop){drop=pulse;u=(e.drift+.4*cross)*pulse;v=-2*e.sign*pulse;}
-      continue;
-    }
-    const cross=(dx-j*e.drift)/e.width;
-    const amplitude=e.drop*Math.exp(-cross*cross-.24*cost)*ramp((y+9)/9)
-      *ramp((47-j)/14)*(1-.38*j/47);
-    const pulse=amplitude*ramp(lag/11)*ramp((e.duration-lag)/(e.duration*.64));
-    edge=Math.max(edge,amplitude*ramp(lag/5)*ramp((20-lag)/12));
+    const x=dx+40,j=Math.max(0,y),k=Math.floor(j)*stride+Math.floor(x);
+    const a=x%1,b=j%1;
+    const cost=interpolate(e.costs,k,a,b);
+    const lag=age-travel(e,j,cost);
+    if(lag<=0||!significant(e,age))continue;
+    const cross=(distance-j*e.drift)*(e.manual?Math.cos(lat*rad):1)/e.width;
+    const pulse=strength(e,lag,cross,y,j,dx,cost,interpolate(e.loss,k,a,b),interpolate(e.rates,k,a,b));
+    if(pulse<threshold)continue;
+    edge=Math.max(edge,pulse*ramp((e.rise+12-lag)/11));
     if(pulse>drop){drop=pulse;u=(e.drift+.4*cross)*pulse;v=-2*e.sign*pulse;}
   }
   return {drop,edge,u,v};

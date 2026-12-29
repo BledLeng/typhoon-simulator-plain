@@ -19,10 +19,26 @@ export function gradesFor(s){
 }
 export const poolFor=s=>namingBasin(s.lon,s.lat);
 
-export function availableNames(sim,s){
-  const used=new Set(sim.systems.filter(other=>other!==s).map(o=>o.stormName));
-  // Preserve an existing name when crossing into a new basin.
-  return [...new Set([s.stormName,...namePools[poolFor(s)]])].filter(n=>n&&!used.has(n));
+// Preview does not consume the name or touch either simulation RNG. Old
+// saves may already contain a partially used (shuffled) automatic deck.
+export function advisoryName(sim,s,grade,commit=false) {
+  if(s.stormName)return s.stormName;
+  if(!grade||grade.minKnots<34)return '';
+  const basin=poolFor(s),active=new Set(sim.systems.map(x=>x.stormName));
+  const remaining=sim.names.decks.get(basin);
+  let options=remaining?.length?new Set(remaining):null;
+  const roster=namePools[basin];
+  let name=roster.find(n=>(!options||options.has(n))&&!active.has(n));
+  if(!name&&options){options=null;name=roster.find(n=>!active.has(n))}
+  if(!name)return '';
+  if(commit){
+    const deck=options?remaining:[...roster];
+    deck.splice(deck.indexOf(name),1);
+    sim.names.decks.set(basin,deck);
+    s.stormName=name;
+    s.namingBasin=basin;
+  }
+  return name;
 }
 
 export function identify(sim,s,formal){
@@ -45,16 +61,9 @@ export function publish(sim,id,decision){
   const s=sim.systems.find(system=>system.id===id);
   if(!sim.agencyMode||!canReview(s))throw Error('Inactive advisory');
   const grade=gradesFor(s).find(g=>g.name===decision.grade);
-  const name=decision.name||'';
   if(!grade)throw Error('Invalid grade');
-  if(name&&!availableNames(sim,s).includes(name))throw Error('Name unavailable');
-  const basin=poolFor(s);
-  if(name!==s.stormName){
-    s.stormName=name||undefined;
-    s.namingBasin=name?basin:undefined;
-    const deck=sim.names.decks.get(basin), i=deck?.indexOf(name);
-    if(i>=0)deck.splice(i,1);
-  }
+  if(Object.hasOwn(decision,'name'))throw Error('Names are assigned automatically');
+  const basin=poolFor(s),name=advisoryName(sim,s,grade,true);
   identify(sim,s,!grade.name.includes('扰动'));
   const bulletin=Object.freeze({
     hour:sim.hours,grade:grade.name,color:grade.color,minKnots:grade.minKnots,

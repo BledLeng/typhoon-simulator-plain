@@ -30,7 +30,7 @@ try{
     await (await chooser).setFiles(sample);
     await p.waitForSelector('.home-notice:not(:empty)');
     await click('manage-mods');
-    assert.equal(await p.locator('.mod-row').count(),2);
+    assert.equal(await p.locator('.mod-row').count(),3);
     await p.goto(site+'?lang='+lang+'&case=pacific');
     await p.waitForFunction(()=>+document.querySelector('#map').dataset.cloudWorkerFrames>0);
     await p.locator('#day-time').evaluate(el=>{

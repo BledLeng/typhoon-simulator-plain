@@ -23,15 +23,16 @@ export function advanceEyeLowCloud(f,storms,dt){
   if(!(dt>0))return;
   f.eyeWater??=new Float32Array(f.n);f.eyeVapor??=new Float32Array(f.n);
   f.eyeNext??=[new Float32Array(f.n),new Float32Array(f.n)];
-  const hosts=storms.filter(s=>s.kind==='disturbance'&&(s.eye>.10||s.wind>48)&&!s.absorbedBy).map(s=>{
+  const hosts=storms.filter(s=>s.kind==='disturbance'&&(s.eye>.10||s.wind>10)&&!s.absorbedBy).map(s=>{
     const p=f.point(s.lon,s.lat),r=radiusOfMaximumWind(s);
     // The visible opening controls ventilation of the inversion, not
     // the humidity of the sea itself. Weakly open eyes can still be moist.
     const strength=Math.max(s.eye||0,wallSubsidence(s,f.sample(f.envFields.shear,p.x,p.y)));
-    return {x:p.x,y:p.y,r,gate:smooth(.10,.31,strength)*(1-(s.transition||0))};
+    const swirl=smooth(10,28,s.wind)*smooth(.25,.78,s.organization||0)*(1-(s.transition||0));
+    return {x:p.x,y:p.y,r,swirl,reach:Math.max(2*r,Math.min(620,(s.radius||0)*1.38)),gate:smooth(.10,.31,strength)*(1-(s.transition||0))};
   }).filter(s=>{
     const row=cap(Math.round(s.y),0,f.height-1);
-    return s.gate>0&&s.x>=-2*s.r/f.kmx[row]&&s.x<f.width+2*s.r/f.kmx[row]
+    return (s.gate>0||s.swirl>0)&&s.x>=-2*s.r/f.kmx[row]&&s.x<f.width+2*s.r/f.kmx[row]
       &&s.y>=-2*s.r/f.kmy[row]&&s.y<f.height+2*s.r/f.kmy[row];
   });
   if(!hosts.length&&!f.eyeWater.some(w=>w>1e-5)&&!f.eyeVapor.some(q=>q>1e-5))return;
@@ -68,7 +69,42 @@ export function advanceEyeLowCloud(f,storms,dt){
       }
     }
   }
+  // Air which fails to penetrate the inversion still feeds cloud streets
+  // over warm water. Drive those parcels with the resolved boundary-layer
+  // velocity (including inflow), not the upper-level displacement.
   for(const s of hosts){
+    if(s.swirl>0)for(let y=1;y<f.height-1;y++){
+      const dy=(s.y-y)*f.kmy[y];
+      if(Math.abs(dy)>=s.reach)continue;
+      const span=Math.sqrt(s.reach*s.reach-dy*dy)/f.kmx[y];
+      const end=Math.min(f.width-2,Math.floor(s.x+span));
+      for(let x=Math.max(1,Math.ceil(s.x-span));x<=end;x++){
+        const i=y*f.width+x;
+        if(f.land[i])continue;
+        const speed2=f.u[i]*f.u[i]+f.v[i]*f.v[i];
+        if(speed2<121)continue;
+        const sea=f.envFields.sst[i]-f.seaCooling[i];
+        const lift=smooth(19,28,sea)*smooth(-.3,3.4,sea-f.temperature[i]);
+        const dx=(x-s.x)*f.kmx[y],r=Math.sqrt(dx*dx+dy*dy);
+        const gate=s.swirl*lift*smooth(121,2600,speed2)*(1-smooth(.52,1,r/s.reach))
+          *(1-s.gate*(1-smooth(.8,1.5,r/s.r)));
+        if(gate<=.01)continue;
+        const local=cap(f.vapor[i]/saturation(f.temperature[i]),0,1);
+        const humid=.66*local+.0034*f.envFields.humidity[i];
+        const conv=(f.u[i-1]-f.u[i+1])/f.kmx[y]+(f.v[i+f.width]-f.v[i-f.width])/f.kmy[y];
+        const gust=smooth(-.16,.28,conv);
+        const streak=f.forcingNoise(f.lon[x]*1.84+f.time*.021,f.lat[y]*1.84);
+        const saturationLevel=saturation(sea-3.2-1.85*gust-3*streak);
+        const entrainment=.12+.25*gate;
+        const target=saturation(sea-1.85)*(humid+entrainment*(1-humid));
+        if(gate>coupling[i]){
+          inputs[2*i]=saturationLevel;
+          inputs[2*i+1]=target;
+          coupling[i]=gate;
+        }
+      }
+    }
+    if(!s.gate)continue;
     for(let y=0;y<f.height;y++){
       const dy=(y-s.y)*f.kmy[y];
       if(Math.abs(dy)>1.45*s.r)continue;
@@ -76,7 +112,8 @@ export function advanceEyeLowCloud(f,storms,dt){
       const end=Math.min(f.width-1,Math.floor(s.x+radius));
       for(let x=Math.max(0,Math.ceil(s.x-radius));x<=end;x++){
         const dx=(x-s.x)*f.kmx[y];
-        profile(y*f.width+x,x,y,s.gate*(1-smooth(.77,1.45,Math.sqrt(dx*dx+dy*dy)/s.r)));
+        const gate=s.gate*(1-smooth(.77,1.45,Math.sqrt(dx*dx+dy*dy)/s.r));
+        if(gate>=coupling[y*f.width+x])profile(y*f.width+x,x,y,gate);
       }
     }
   }
@@ -112,6 +149,11 @@ export function advanceEyeLowCloud(f,storms,dt){
         q+=(target-q)*exchange*mix;
         q+=(ambient-q)*exchange*(1-mix)*(1-mix);
       }else q*=1-exchange;
+      // Cloud at the top of the mixed layer is entrained into active
+      // towers. Do not advect a saturated deck through the eyewall and
+      // fill the eye with it. Return removed condensate to this reservoir.
+      const entrained=w*(-Math.expm1(-h*(.18+3.6*f.convection[i]/(.035+f.convection[i]))));
+      q+=entrained;w-=entrained;
       const sat=inputs[2*i];
       // A 4–8 km cell spans both shallow cloud streets and clear slots.
       // Integrate the saturated tail of a uniform humidity distribution
@@ -119,7 +161,7 @@ export function advanceEyeLowCloud(f,storms,dt){
       const excess=q-sat,spread=.134*sat*mix;
       const wet=excess>=spread?excess:excess<=-spread?0:
         (excess+spread)*(excess+spread)/(4*spread);
-      const cond=Math.min(Math.max(0,q),Math.max(0,.24-w),wet*phase*.11/(1+7*w));
+      const cond=Math.min(Math.max(0,q),Math.max(0,.24-w),wet*phase*.084/(1+10*w)/(1+9*f.convection[i]));
       const evap=Math.min(w,Math.max(0,-excess)*phase*.18);
       q+=evap-cond;w+=cond-evap;
       water[i]=Math.max(0,w*Math.exp(-h*(.32+1.65*w)));vapor[i]=Math.max(0,q);

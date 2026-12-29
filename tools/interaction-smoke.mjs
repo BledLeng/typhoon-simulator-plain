@@ -93,7 +93,7 @@ try{
   await click('#atmosphere-group summary');
   await p.waitForSelector('#environment-detail dd');
   await click('#atmosphere-group summary');
-  await click('#storm-mods button');await p.waitForSelector('#obs-rate');
+  await click('#storm-mods button');await click('#studio.plugin-picker [data-engine="satellite"]');await p.waitForSelector('#obs-rate');
   await click('.choices button:first-child');await still('desktop-plate');
   for(const [width,height] of [[390,844],[320,640],[760,390]]){
     await p.setViewportSize({width,height});await still('sheet-'+width);

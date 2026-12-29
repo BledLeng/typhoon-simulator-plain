@@ -97,7 +97,7 @@ try{
       await page.evaluate(()=>sandbox.inspectSystem(sandbox.sim.systems.find(s=>s.kind==='disturbance').id));
       await page.waitForSelector('#storm-mods button');
       await capture('info');
-      await page.click('#storm-mods button');
+      await page.click('#storm-mods button');await page.click('#studio.plugin-picker [data-engine="satellite"]');
       await page.waitForSelector('#edit-advisory');
       await page.click('#edit-advisory');
       await page.locator('.choices button').first().click();

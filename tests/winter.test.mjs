@@ -81,3 +81,18 @@ test('snow requires condensate, persists after clearing, resumes and thaws witho
   resumeFields(old,state,env,false);
   assert.ok(old.snowpack.every(Number.isFinite));
 });
+
+
+test('outbreak index retains unbinned values, dateline/extreme latitudes and in-place edits',()=>{
+  const cold={type:'cold',lon:-179,lat:76,start:345,drop:42,radius:2600};
+  const local={...env,events:[cold]};
+  const waves=outbreaks(local,432),all=waves.slice();
+  assert.ok(all.length>4);
+  for(const time of [350,432,515]){
+    for(let lat=-85;lat<90;lat+=5)for(let lon=-190;lon<=365;lon+=5)
+      assert.deepEqual(coldAt(waves,lon,lat,time),coldAt(all,lon,lat,time));
+  }
+  assert.equal(outbreaks(local,435),waves);
+  cold.lon=81;
+  assert.notEqual(outbreaks(local,435),waves);
+});

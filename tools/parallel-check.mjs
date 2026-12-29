@@ -38,11 +38,19 @@ async function scenario(root,phase){
     for(let n=0;n<18;n++){
       if(n===10){
         fault=true;
-        if(phase==='environment')env.revision++;
+        if(phase==='environment'||phase==='lattice')env.revision++;
       }
       if(n===6){env.humidity=62;env.revision++}
       storm.lon-=.3;
-      const storms=[storm,{...storm,id:2,lon:85-n*.18,lat:-12},{...storm,id:3,lon:-72,lat:14}];
+      // Three local nests only ~16° apart, including a seam crossing.
+      // Other phases cover adjacent, face-touching mesh halos and remote basins.
+      const near=phase==='lattice'||phase==='nest';
+      const storms=[storm,
+        {...storm,id:2,lon:near?-164-n*.18:85-n*.18,lat:near?16:-12},
+        {...storm,id:3,lon:near?-150-n*.20:-72,lat:14}];
+      if(phase==='lattice'&&n===4){
+        env.events=[{type:'cold',lon:179,lat:45,start:1,drop:24,radius:2100}];env.revision++;
+      }
       for(const d of [da,db]){d.parent.advance(.5,env,storms);d.update(storms,env)}
       if(phase==='sensor'){
         const length=w*h*4,make=()=>[new Float32Array(length),new Float32Array(length),new Uint8ClampedArray(length)];
@@ -93,7 +101,7 @@ async function scenario(root,phase){
 try{
   const page=await browser.newPage({serviceWorkers:'block'});
   await page.goto(target);
-  for(const phase of (process.env.PHASES||'step,predict,plumes,exchange,environment,nest,sensor').split(',')){
+  for(const phase of (process.env.PHASES||'step,predict,plumes,exchange,lattice,environment,nest,sensor').split(',')){
     const result=await page.evaluate(([code,phase])=>new Promise((resolve,reject)=>{
       const args=[new URL('.',location.href).href,phase].map(s=>JSON.stringify(s)).join(',');
       const url=URL.createObjectURL(new Blob(['('+code+')('+args+')'],{type:'text/javascript'}));

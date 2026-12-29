@@ -13,7 +13,11 @@ test('controls validate/clamp; events ramp, expire, and act locally', () => {
   setEnvironmentValue(env, 'shear', 100); assert.equal(env.shear, 40);
   assert.ok(startEnvironmentEvent(env, 'shear', 0, { lon: 140, lat: 15, intensity: 2, duration: 24 }));
   assert.equal(environmentEventEffects(env, 140, 15, 0).shear, 0);
-  assert.equal(environmentEventEffects(env, 140, 15, 24).shear, 0);
+  // Legacy duration must no longer switch the anomaly off at hour 24.
+  const tail = environmentEventEffects(env, 140, 15, 24).shear;
+  assert.ok(tail > 0 && tail < environmentEventEffects(env, 140, 15, 6).shear);
+  assert.ok(environmentEventEffects(env, 140, 15, 48).shear < tail);
+  assert.equal(environmentEventEffects(env, 140, 15, 360).shear, 0);
   assert.ok(environmentEventEffects(env, 140, 15, 6).shear > environmentEventEffects(env, 270, 15, 6).shear * 100);
   assert.ok(sampleEnvironment(env, 140, 15, 6).shear > sampleEnvironment({ ...env, events: [] }, 140, 15, 6).shear);
 });
