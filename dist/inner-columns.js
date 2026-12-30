@@ -1,3 +1,4 @@
+import {MAX_NESTS} from './cloud-steps.js';
 // Storm-relative subcolumns of the innermost moving nest. Coordinates are in
 // km, x east, y south. Only advance on a solver tick, never on camera changes.
 // The small solution redistributes the nest's condensate, not a second heat
@@ -85,30 +86,30 @@ export function observeInner(f){
   return a.observed=out;
 }
 
-// Two time endpoints, each with up to three independent storm grids. Keep
+// Two time endpoints, each with up to four independent storm grids. Keep
 // this small texture separate so old .tmod observations need no repacking.
 export class InnerAtlas{
   constructor(g,program,first){
     this.first=first;
     this.u=g.getUniformLocation(program,'observed');
-    this.enabled=new Float32Array(6);
+    this.enabled=new Float32Array(2*MAX_NESTS);
     this.t=[0,1].map(i=>{
       g.uniform1i(g.getUniformLocation(program,'inner'+i),first+i);
       const tex=g.createTexture();
       g.activeTexture(g.TEXTURE0+first+i);g.bindTexture(g.TEXTURE_2D,tex);
-      g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,SIDE,SIDE*3);
+      g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,SIDE,SIDE*MAX_NESTS);
       for(const k of [g.TEXTURE_MIN_FILTER,g.TEXTURE_MAG_FILTER])g.texParameteri(g.TEXTURE_2D,k,g.LINEAR);
       for(const k of [g.TEXTURE_WRAP_S,g.TEXTURE_WRAP_T])g.texParameteri(g.TEXTURE_2D,k,g.CLAMP_TO_EDGE);
       return tex;
     });
   }
-  shift(){this.t.reverse();this.enabled.copyWithin(0,3)}
+  shift(){this.t.reverse();this.enabled.copyWithin(0,MAX_NESTS)}
   upload(g,slot,meshes){
     g.activeTexture(g.TEXTURE0+this.first+slot);g.bindTexture(g.TEXTURE_2D,this.t[slot]);
-    for(let i=0;i<3;i++){
+    for(let i=0;i<MAX_NESTS;i++){
       const data=meshes?.[i]?.inner;
       const present=data?.byteLength===4*N;
-      this.enabled[3*slot+i]=Number(present);
+      this.enabled[MAX_NESTS*slot+i]=Number(present);
       if(present)g.texSubImage2D(g.TEXTURE_2D,0,0,i*SIDE,SIDE,SIDE,g.RGBA,g.UNSIGNED_BYTE,data);
     }
   }
@@ -120,13 +121,14 @@ export class InnerAtlas{
   }
 }
 export const innerGLSL=`
+const int NESTS=${MAX_NESTS};
 uniform sampler2D inner0,inner1;
-uniform float observed[6];
+uniform float observed[2*NESTS];
 vec3 innerSample(int j,vec2 r){
   vec2 pos=clamp(32.+r*24.,vec2(.5),vec2(63.5));
-  pos.y+=64.*float(j%3);
-  vec2 uv=pos/vec2(64.,192.);
-  if(j<3)return textureLod(inner0,uv,0.).rgb;
+  pos.y+=64.*float(j%NESTS);
+  vec2 uv=pos/vec2(64.,64.*float(NESTS));
+  if(j<NESTS)return textureLod(inner0,uv,0.).rgb;
   return textureLod(inner1,uv,0.).rgb;
 }
 float resolveInner(int j,float q){return observed[j]*(1.-smoothstep(.88,1.27,q));}

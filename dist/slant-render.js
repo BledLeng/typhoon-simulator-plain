@@ -144,6 +144,7 @@ export class SlantView{
     this.floor=document.createElement('canvas');this.floor.width=this.floor.height=768;
     g.useProgram(program);
     this.visible=texture(g,9);this.base=texture(g,10);this.alt=texture(g,11);this.sound=texture(g,12);
+    this.target=g.createFramebuffer();
     for(const [key,i] of [['visible',9],['heights',6],['world',10],['sounding',12],['grain',4]])g.uniform1i(g.getUniformLocation(program,key),i);
     for(const name of ['camera','tile','transient','heights','vent'])this[name]=g.getUniformLocation(program,name);
   }
@@ -161,20 +162,30 @@ export class SlantView{
     g.bindTexture(g.TEXTURE_2D,this.sound);
     const size=inner?64:1;
     g.texImage2D(g.TEXTURE_2D,0,g.RGBA,size,size,0,g.RGBA,g.UNSIGNED_BYTE,inner||null);
-    const image=frame.ir;
+    const previous=frame.ir?.a??frame.ir,current=frame.ir?.b??frame.ir;
     this.km=km;
-    if(image?.light&&image?.aux){
+    if(previous?.light&&previous.aux&&current?.light&&current.aux){
       const k=resolution/span;
       const x=(-Math.PI-center.x+span/2)*k,y=(north-center.y+span/2)*k;
       const box={a:{x,y},b:{x:x+2*Math.PI*k,y:y-2*north*k}};
-      view.draw(null,{previous:image,current:image,prior:image.aux,channels:image.aux,alpha:1,layer:'cloud'},
-        box,resolution,resolution,1);
-      this.pad=view.canvas.width/view.sw;
-      g.activeTexture(g.TEXTURE9);
-      g.copyTexImage2D(g.TEXTURE_2D,0,g.RGBA,0,0,view.canvas.width,view.canvas.height,0);
+      // The satellite lighting pass writes straight to the relief texture.
+      // No canvas resize, framebuffer copy or readback between movie frames.
+      if(this.tileSize!==resolution){
+        g.activeTexture(g.TEXTURE9);
+        g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,resolution,resolution,0,g.RGBA,g.UNSIGNED_BYTE,null);
+        g.bindFramebuffer(g.FRAMEBUFFER,this.target);
+        g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,this.visible,0);
+        if(g.checkFramebufferStatus(g.FRAMEBUFFER)!==g.FRAMEBUFFER_COMPLETE)throw Error('Relief lighting buffer');
+        g.bindFramebuffer(g.FRAMEBUFFER,null);
+        this.tileSize=resolution;
+      }
+      view.draw(null,{previous,current,prior:previous.aux,channels:current.aux,alpha:frame.ir.t??1,layer:'cloud'},
+        box,resolution,resolution,1,this.target);
+      this.pad=resolution/view.sw;
       this.heightSlot=6;
     }else{
       const {color,height,n}=legacy(frame,km);
+      this.tileSize=0;
       g.activeTexture(g.TEXTURE9);
       g.texImage2D(g.TEXTURE_2D,0,g.RGBA,n,n,0,g.RGBA,g.UNSIGNED_BYTE,color);
       g.activeTexture(g.TEXTURE11);

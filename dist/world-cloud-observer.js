@@ -175,7 +175,9 @@ void main(){
  // of moisture. Bound it by the actual condensation rate in the cell.
  float available=.29*max(0.,ambient.g);
  ascent*=available/(available+ascent+.00001);
- float drying=state.w*1.15*exp(-pow(r/max(5.,rm*.80),2.));
+ // The nest already solved evaporation and descent. Never clear the
+ // overlying scene a second time from the track's optical-eye index.
+ float drying=footprint.z>0.?0.:state.w*1.15*exp(-pow(r/max(5.,rm*.80),2.));
  outp=deviations==1?vec4(fineWater,lowWater,0.,1.):vec4(vel,ascent,drying);
 }`;
 const display=head+`

@@ -31,9 +31,7 @@ function aligned(frame){
   return {data:out,dx,dy,weight:mesh.weight??1};
 }
 
-export function observationTimeline(records,exact=false,samplesPerHour=8){
-  const first=records[0],last=records.at(-1),duration=last.hour-first.hour;
-  const steps=duration>0?Math.min(319,Math.max(records.length-1,Math.ceil(duration*samplesPerHour-1e-6))):0;
+function reader(records){
   // The timeline holds references to every record. A WeakMap would keep
   // all 320 expanded grids alive until the whole studio closed.
   const cache=new Map();
@@ -47,10 +45,7 @@ export function observationTimeline(records,exact=false,samplesPerHour=8){
   // Use the same fixed Mercator extent throughout a sequence. Never zoom
   // when the circulation contracts or jump between graticule spacings.
   const viewSpan=Math.min(...records.map(f=>f.span));
-  let j=0;
-  return Array.from({length:exact?records.length:steps+1},(_,i)=>{
-    const hour=exact?records[i].hour:i===steps?last.hour:first.hour+duration*i/steps;
-    while(j+1<records.length-1&&records[j+1].hour<hour)j++;
+  return (j,hour)=>{
     const a=records[j],b=records[j+1]||a,t=b.hour===a.hour?0:(hour-a.hour)/(b.hour-a.hour);
     const storm={...(t<.5?a:b).storm,lon:longitude(a.storm.lon,b.storm.lon,t)};
     for(const key of ['age','lat','wind','pressure','radius','rotation','eye','organization','eyeBand','coreRadius']){
@@ -77,5 +72,48 @@ export function observationTimeline(records,exact=false,samplesPerHour=8){
         };
       }
     };
+  };
+}
+
+export function observationTimeline(records,exact=false,samplesPerHour=8){
+  const first=records[0],last=records.at(-1),duration=last.hour-first.hour;
+  const steps=duration>0?Math.min(319,Math.max(records.length-1,Math.ceil(duration*samplesPerHour-1e-6))):0;
+  const sample=reader(records);
+  let j=0;
+  return Array.from({length:exact?records.length:steps+1},(_,i)=>{
+    const hour=exact?records[i].hour:i===steps?last.hour:first.hour+duration*i/steps;
+    while(j+1<records.length-1&&records[j+1].hour<hour)j++;
+    return sample(j,hour);
   });
+}
+
+// Scrubbing always lands on a real observation. In motion, use the same
+// storm-relative grid and optical transport as the satellite viewer. Read
+// just the current pair: materializing every intermediate would retain GBs
+// of cloud columns during long tracks.
+export function reliefTimeline(records){
+  const sample=reader(records);
+  const optics=f=>{
+    if(f.inner)return f;
+    const match=m=>m.id===f.storm.id;
+    const m=f.ir?.aux?.meshes?.find(match)??f.ir?.profiles?.find(match);
+    return {inner:m?.inner,rmw:m?.rm};
+  };
+  return position=>{
+    const i=Math.floor(position),t=position-i,a=records[i],b=records[i+1];
+    if(!t||!b)return a;
+    const dt=b.hour-a.hour;
+    // Decimated histories can contain gaps of several days. Never turn
+    // those into a synthetic overpass or interpolate a storm backwards.
+    if(!(dt>0&&dt<=2.00001))return a;
+    const frame=sample(i,a.hour+t*dt);
+    frame.seasonDay=a.seasonDay;
+    const x=optics(a),y=optics(b);
+    if(x.inner&&y.inner&&x.inner.length===y.inner.length){
+      const data=frame.inner=new Uint8Array(x.inner.length);
+      for(let j=0;j<data.length;j++)data[j]=Math.round(mix(x.inner[j],y.inner[j],t));
+      if(x.rmw>0&&y.rmw>0)frame.rmw=mix(x.rmw,y.rmw,t);
+    }
+    return frame;
+  };
 }

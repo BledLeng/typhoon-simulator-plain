@@ -49,3 +49,56 @@ func condensation(vapor: Double, resolved: Double, water: Double, target: Double
 func reevaporation(water: Double, vapor: Double, saturation: Double, target: Double, descent: Double, hours: Double) -> Double {
   return min(water, min(max(0, water - target), max(0, saturation - vapor) * 0.09 * hours) + descent * water * hours)
 }
+
+// Fraction of the column lifted to saturation by sloping terrain or a
+// frontal circulation. The resulting condensate is drawn from vapor.
+func liftedTarget(vapor: Double, water: Double, saturation: Double, ascent: Double, front: Double, descent: Double) -> Double {
+  let lift = min(1,max(0,ascent) * 5 + max(0,front) * 0.34) / (1 + 8 * descent)
+  let excess = max(0,vapor + water - saturation * (0.89 - 0.23 * lift))
+  return excess * lift * 0.32
+}
+
+// Conversion of cloud water (g/kg) into falling hydrometeors. Weak layers
+// drizzle if lifted, while collection by existing drops is self-limiting.
+func precipitationLoss(water: Double, falling: Double, ascent: Double, front: Double, conv: Double, ice: Double, hours: Double) -> Double {
+  let support = min(1, max(0,ascent) * 4 + front * 0.55 + ice * 0.25)
+  let excess = max(0,water - (0.155 - 0.115 * support))
+  let collect = falling / (falling + 0.65)
+  let deep = conv / (conv + 0.045)
+  let amount = hours * (excess * (0.13 + 0.16 * support + 0.08 * deep) + water * 0.14 * collect)
+  return min(water,amount / (1 + 0.5 * hours * (0.13 + 0.16 * support + 0.08 * deep + 0.14 * collect)))
+}
+
+// A g/kg over one tonne of air per m² corresponds to one mm water.
+func rainColumn(conv: Double, front: Double, ascent: Double) -> Double {
+  let mix = conv / (conv + 0.045)
+  return 2 + 6 * mix + (1 - mix) * min(2.5,front * 1.4 + max(0,ascent) * 5)
+}
+
+// Sub-cloud evaporation competes with fallout, bounded by BOTH reservoirs.
+func virgaLoss(available: Double, deficit: Double, hours: Double) -> Double {
+  let dry = max(0,deficit)
+  let exchange = hours * 0.32 * dry * available / (available + 0.28)
+  return min(available,min(dry,exchange))
+}
+
+func soilBalance(stored: Double, liquid: Double, evaporation: Double, hours: Double) -> Double {
+  let drainage = max(0,stored - 0.68) / 48 + 0.00008 * stored
+  return max(0,min(1,stored + (liquid - evaporation) / 80 - hours * drainage))
+}
+
+// Linearized saturation adjustment. Use the same transition in the falling
+// column, the liquid/snow budget and the displayed precipitation product.
+func snowShare(air: Double, vapor: Double, saturation: Double) -> Double {
+  let wetBulb = air - min(5,max(0,saturation-vapor) / (0.55 + 0.059 * saturation))
+  let f = max(0,min(1,(2-wetBulb) / 3))
+  return f*f*(3-2*f)
+}
+
+// Time-centred sedimentation of the old store plus a continuous source.
+// Snow falls more slowly; only drops that reach the surface count as rain.
+func surfaceAmount(remaining: Double, produced: Double, ice: Double, hours: Double) -> Double {
+  let flight = 0.31 + 0.6 * ice
+  let centered = remaining - min(produced,remaining) * 0.5
+  return min(remaining,centered * hours / (flight + hours * 0.5))
+}

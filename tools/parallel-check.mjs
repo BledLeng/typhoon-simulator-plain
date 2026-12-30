@@ -19,6 +19,7 @@ async function scenario(root,phase){
     const field=()=>new MoistAtmosphere(seed,w,h,Uint8Array.from({length:w*h},(_,i)=>+(i%7===0)));
     const a=field(),b=field(),env=environment(seed);
     const da=new CloudDetails(a),db=new CloudDetails(b);
+    da.exposeSteps=db.exposeSteps=true;
     const storm={id:1,kind:'disturbance',lon:179.9,lat:17,wind:62,radius:660,organization:.91,eye:.75,
       dryIntrusion:.3,dryAirHumidity:52,dryAirAngle:.15,u:-5,v:2};
     const Native=Worker;
@@ -67,7 +68,7 @@ async function scenario(root,phase){
       if(n===4&&!Array.from(db.patches.values()).some(p=>p.mailbox))throw Error('nest not parallel');
       for(const [id,mesh] of da.patches){
         for(const key of ['water','temperature','convection','u','v','eyeWater','eyeVapor','soilHeat','soilWater','vapor','cold',
-          'lift','anvilIce','outflowTop','inner.water','inner.low','inner.top']){
+          'lift','anvilIce','outflowTop','inner.water','inner.low','inner.top','exposures','falling','landedRate','fallout']){
           const read=m=>key.startsWith('inner.')?m.inner?.[key.slice(6)]:m[key];
           const one=read(mesh),two=read(db.patches.get(id));
           if(!one&&!two)continue;
@@ -86,7 +87,7 @@ async function scenario(root,phase){
       // replay that patch and leave the rest of the team usable.
       if(n===10&&fault)throw Error('failed to inject '+phase);
       if((n<10||phase==='nest')!==(b.kernel.lanes>1))throw Error('unexpected lane count at step '+n);
-      for(const name of ['water','vapor','cold','temperature','tower','convection','u','v','soilWater','soilHeat','ice','snowpack']){
+      for(const name of ['water','vapor','cold','temperature','tower','convection','u','v','soilWater','soilHeat','ice','snowpack','falling','landedRate','fallout']){
         const A=name==='ice'?a.upperCloud.ice:a[name],B=name==='ice'?b.upperCloud.ice:b[name];
         for(let i=0;i<A.length;i++){
           if(!Number.isFinite(B[i])||B[i]!==A[i])throw Error(JSON.stringify({n,name,i,ref:A[i],actual:B[i]}));

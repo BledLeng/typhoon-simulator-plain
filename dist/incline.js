@@ -8,14 +8,14 @@ const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{classN
 const angle=x=>x-360*Math.floor((x+180)/360);
 const directions=()=>say('左右拖动旋转，上下拖动倾斜，双指或滚轮缩放。','Drag to rotate or tilt. Pinch or scroll to zoom.');
 
-// Paused observation, live camera. Work is scheduled only when the pose,
-// selected exposure or light changes. No hidden 60 Hz simulation loop.
+// Playback and camera share one display callback. Neither advances the
+// simulation, mutates its random state nor starts a second render loop.
 export function inclinedView({canvas,controls,stage,paths,signal}){
   const container=stage.closest('dialog'),tools=el('div','slant-tools'),options=el('div','slant-options');
   const ranges=el('div','slant-ranges'),hint=el('small','slant-hint',directions());
   let frame,layer,base,textureSpan,loaded,job,timer,activeScene,roll,rumble=false;
   let software=false,transient=quiet,flash,serial=0;
-  let t0=0,angle0=0,auto=false,lastTime=0;
+  let t0=0,angle0=0,auto=false,lastTime=0,advance=null;
   const small=matchMedia('(max-width:740px)');
   const pose={heading:-12,tilt:38,zoom:1},dest={...pose};
   const inputs={};
@@ -195,6 +195,8 @@ export function inclinedView({canvas,controls,stage,paths,signal}){
   function tick(now){
     job=0;
     if(signal.aborted||document.hidden||!frame)return;
+    const prior=frame;
+    advance?.(now,software);
     if(auto)dest.heading=angle0+(now-t0)*.0048;
     const dt=Math.max(1,Math.min(52,now-lastTime||16));
     lastTime=now;
@@ -213,8 +215,9 @@ export function inclinedView({canvas,controls,stage,paths,signal}){
         transient[3]*=flashEnergy(t);
       }
     }
-    updateInputs();render();
-    if(unsettled||auto||flash)request();
+    updateInputs();
+    if(!advance||prior!==frame||unsettled||auto||flash||!loaded)render();
+    if(unsettled||auto||flash||advance)request();
   }
   listen(document,'visibilitychange',()=>{
     clearBolt();cancelAnimationFrame(job);job=0;
@@ -228,15 +231,17 @@ export function inclinedView({canvas,controls,stage,paths,signal}){
     container.classList.remove('slant-large');
   },{once:true});
   return {
+    animate(callback){advance=callback;request()},
     select(next){
-      frame=next;clearBolt();
+      frame=next;
+      if(!advance)clearBolt();
       const s=frame.storm,available=frame.span*6371*Math.cos(s.lat*rad);
       base=Math.min(available*.30,Math.max(610,Math.min(1910,frame.radius*1.92)));
       serial=(Math.abs((s.id||1)*31+Math.round(frame.hour*2))%997);
       if(!loaded){
         updateInputs();render();
-      }else request();
-      arm(3700+Math.random()*6500);
+      }else if(!advance)request();
+      if(!advance)arm(3700+Math.random()*6500);
     },
     name:()=>'2.5d',
     get canvas(){return canvas},

@@ -6,7 +6,7 @@ const flyEase=bezier(.32,.06,.16,1);
 import {android,connectDevice} from './device.js';
 import {coastTarget,dragVelocity} from './map-math.js';
 import {initLanguage,t,say} from './i18n.js';
-import {samplePrecipitation} from './precipitation.js';
+import {samplePrecipitation,rateText} from './precipitation.js';
 import {WindTrails} from './wind-view.js';
 import {sampleWind,windBearing} from './wind-field.js';
 import { REGION, clamp, project, unproject, fitRegion, worldAt, zoomAt, constrainView, traceLandRing } from './map-math.js';
@@ -300,8 +300,8 @@ function probeText(map,layer,p){
   const [rate,snow]=samplePrecipitation(map,u,v);
   const kind=snow>.65?say('雪','Snow'):snow>.35?say('雨夹雪','Sleet'):say('雨','Rain');
   const intensity=rate<2.5?say('小','Light '):rate<10?say('中','Moderate '):say('大','Heavy ');
-  const label=rate<.05?say('无降水','No precipitation'):intensity+kind;
-  return label+'\n'+(rate<.05?'0':rate.toFixed(1))+' mm/h';
+  const label=!rate?say('无降水','No precipitation'):rate<.05?say('微量降水','Trace precipitation'):intensity+kind;
+  return label+'\n'+rateText(rate)+' mm/h';
 }
 function showLayerProbe(){
   const clouds=weather?.clouds,map=probeMap();

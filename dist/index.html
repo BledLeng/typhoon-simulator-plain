@@ -56,7 +56,7 @@
     </dialog>
     <div class="simulation-clock surface" data-zh-aria-label="模拟时间控制" aria-label="Simulation clock">
       <div class="clock-reading">
-        <button type="button" id="pause" aria-pressed="false" data-zh-aria-label="暂停模拟" aria-label="Pause simulation" data-zh-title="暂停或继续" title="Pause or resume"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="22"/><path class="pause-bars" d="M15 15a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2zm9 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2z"/><path class="play-arrow" d="M17 14.7q0-2.5 2.3-1.3l13 7.2q2.4 1.4 0 2.8l-13 7.2Q17 31.8 17 29.3z"/></svg><span id="sim-time"></span></button>
+        <button type="button" id="pause" aria-pressed="false" data-zh-aria-label="暂停模拟" aria-label="Pause simulation" data-zh-title="暂停或继续" title="Pause or resume"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="22"/><path class="pause-bars" d="M15 15a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2zm9 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2z"/><path class="play-arrow" d="M17 14.7q0-2.5 2.3-1.3l13 7.2q2.4 1.4 0 2.8l-13 7.2Q17 31.8 17 29.3z"/></svg></button><label for="pause" id="sim-time"></label>
         <div class="clock-info">
         <button type="button" id="time-reveal" aria-controls="schedule" aria-expanded="false">
           <small><span id="sim-calendar"></span><span id="sim-day"></span><span id="actual-rate"></span></small>
@@ -95,8 +95,20 @@
     <section id="environment-editor" data-zh-aria-label="环境自定义" aria-label="Edit environment" hidden></section>
     <dialog id="ranking-panel" aria-labelledby="ranking-title">
       <div class="ranking-content">
-        <header><div><p class="ranking-eyebrow"><span data-zh-text="本次模拟 · 已结束的生命周期">This run · Completed lifecycles</span></p><h1 id="ranking-title"><span data-zh-text="气旋排行榜">Cyclone leaderboard</span></h1></div><button id="ranking-close" data-zh-aria-label="关闭排行榜" aria-label="Close leaderboard"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+        <header><div><p class="ranking-eyebrow">This run · Completed lifecycles</p><h1 id="ranking-title"><span data-zh-text="气旋排行榜">Cyclone leaderboard</span></h1></div><button id="ranking-close" data-zh-aria-label="关闭排行榜" aria-label="Close leaderboard"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
         <p class="ranking-note"><span data-zh-text="按巅峰风速排序，同风速比较最低气压。仅收录已结束的气旋。全部采用 1 分钟模拟风速；印度洋、澳洲及南太平洋等级为模拟映射，非当地 3 / 10 分钟官方定级；台风高等级与地中海等级为自定义。">Completed cyclones only. Ranked by peak wind, then lowest pressure. All winds are simulated one-minute means. Indian Ocean, Australian and South Pacific grades are model equivalents, not official 3- or 10-minute ratings. Upper typhoon and Mediterranean grades are simulator-defined.</span></p>
+        <div id="ranking-mode" role="group" aria-label="Rank by">
+          <button type="button" id="rank-wind" aria-pressed="true" aria-controls="ranking-rows">Peak wind</button>
+          <button type="button" id="rank-ace" aria-pressed="false" aria-controls="ranking-rows">ACE</button>
+        </div>
+        <div id="ace-overview" hidden>
+          <div><strong id="ace-sum"></strong><span>ACE</span></div>
+          <div id="ace-filter">
+            <select id="ace-basin" aria-label="Basin"></select>
+            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+          </div>
+          <small id="ace-scope"></small>
+        </div>
         <div id="ranking-rows" aria-live="polite"></div>
       </div>
     </dialog>

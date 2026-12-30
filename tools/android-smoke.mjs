@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(import.meta.url)('playwright');
-const apk=process.argv[2]||'android/dist/Circling-1.0.18.apk';
+const apk=process.argv[2]||'android/dist/Circling-1.0.22.apk';
 const origin='https://appassets.androidplatform.net';
 const files=new Set(execFileSync('unzip',['-Z1',apk],{encoding:'utf8'}).split('\n'));
 // The standalone engine needs its native code and memory-mappable Chromium data.

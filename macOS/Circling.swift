@@ -117,8 +117,8 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             const actions=[];
             if(!$('dialog[open]:not(#home)'))actions.push('settings');
             if($('#plate-viewer[open]'))actions.push('zoom');
-            else if($('#studio[open].plates')){
-              if($('#obs-play:enabled'))actions.push('play');
+            else if($('#studio[open]:is(.plates,.incline)')){
+              if($('#obs-play:enabled,#scan-play:enabled'))actions.push('play');
               if($('#save-image:enabled'))actions.push('export');
             }else if(!document.documentElement.hasAttribute('data-launch')&&!$('dialog[open]'))actions.push('map','play','zoom');
             const key=actions.join(' ');
@@ -190,8 +190,8 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             return;
           }
           if(image)image.dispatchEvent(new CustomEvent('image-command',{detail:key}));
-          else if(document.querySelector('#studio[open].plates')){
-            if(key==='pause')document.getElementById('obs-play')?.click();
+          else if(document.querySelector('#studio[open]:is(.plates,.incline)')){
+            if(key==='pause')document.querySelector('#obs-play,#scan-play')?.click();
             if(key==='save-image')document.getElementById('save-image')?.click();
           }else if(!document.documentElement.hasAttribute('data-launch')&&!document.querySelector('dialog[open]'))document.getElementById(key)?.click();
         })();

@@ -32,7 +32,7 @@ release=build/outputs/apk/release
 unsigned=("$release"/*-unsigned.apk)
 "$bt/zipalign" -c 4 "${unsigned[0]}"
 mkdir -p dist
-apk=dist/Circling-1.0.18.apk
+apk=dist/Circling-1.0.22.apk
 "$bt/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$apk" "${unsigned[0]}"
 "$bt/apksigner" verify --verbose "$apk"
 "$bt/zipalign" -c 4 "$apk"

@@ -1,12 +1,14 @@
+import {MAX_NESTS} from './cloud-steps.js';
 import {MoistAtmosphere} from './cloud-field.js?v=cold-towers-52';
 import {CloudDetails} from './cloud-detail.js?v=cold-towers-52';
 import {CloudArchive} from './cloud-archive.js';
 
 // Keep prognostic variables at solver precision. Recompute the environment
 // lattice at its original update time; never serialize scratch or GPU buffers.
-const columns=['vapor','water','temperature','cold','convection','soilWater','soilHeat','u','v'];
+const precipitation=['falling','landedRate','fallout'];
+const columns=['vapor','water','temperature','cold','convection','soilWater','soilHeat','u','v',...precipitation];
 const extra=['eyeWater','eyeVapor','land','displayPrevious','outflowTop','anvilIce'];
-const props=['time','envTime','injected','injectionRevision','hasTransportWind',
+const props=['time','envTime','injected','injectionRevision','hasTransportWind','hasPrecipitation',
   'hostId','centerLon','centerLat','hostRadius','createdAt','feedbackTime',
   'lastSupported','retireStarted','detailWeight','viewLon','viewLat'];
 function pack(f){
@@ -36,7 +38,13 @@ export function packFields(field,details,archive,lastCandidates){
 }
 function apply(f,s,env){
   if(!Number.isFinite(s.time)||!Number.isFinite(s.envTime)||!(s.injected instanceof Set))throw Error('Invalid cloud state');
+  f.hasPrecipitation=false;
   for(const k of f.periodic?columns:columns.concat(extra)){
+    if(precipitation.includes(k)){
+      if(s[k]===undefined && s.hasPrecipitation===undefined){f[k].fill(0);continue}
+      if(!(s[k] instanceof Float32Array)||s[k].length!==f.n||s[k].some(x=>!Number.isFinite(x)||x<0))
+        throw Error('Invalid precipitation: '+k);
+    }
     // Older saves predate the transported height. Let it spin up normally.
     if((k==='outflowTop'||k==='anvilIce')&&s[k]===undefined){f[k]=new Float32Array(f.n);continue;}
     if(!(s[k] instanceof (k==='land'?Uint8Array:Float32Array))||s[k].length!==f.n)throw Error('Invalid column: '+k);
@@ -75,7 +83,7 @@ function apply(f,s,env){
 export function resumeFields(field,saved,env,collect){
   apply(field,saved.global,env);
   const details=new CloudDetails(field);
-  if(saved.patches.length>3)throw Error('Invalid nested grid count');
+  if(saved.patches.length>MAX_NESTS)throw Error('Invalid nested grid count');
   for(const state of saved.patches){
     const patch=new MoistAtmosphere(field.seed,160,160,null,state.bounds);
     patch.terrain=field.terrain;

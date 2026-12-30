@@ -95,7 +95,7 @@ function localize(){
   put($('caption-info'),say('气旋信息与风圈','Storm labels and wind radii'));
   put($('caption-lightning'),say('云内闪电','In-cloud lightning'));
   put($('caption-particles'),say('风场粒子','Wind particles'));
-  put($('prefs-about'),say('关于 Circling','About Circling')+' · 1.0.18');
+  put($('prefs-about'),say('关于 Circling','About Circling')+' · 1.0.22');
   $('prefs-about').href='./credits.html?lang='+language;
   $('pref-language').value=language;
   for(const key of ['split','agency','hold','particles','info','lightning'])$('pref-'+key).checked=prefs[key];

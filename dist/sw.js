@@ -1,7 +1,8 @@
 // Only this distribution's immutable paths are eligible. Check the live
 // server first so edits on the local development port are visible on reload.
-const cacheName = 'circling-atlas-44';
+const cacheName = 'circling-atlas-49';
 const paths = new Set([
+  "ace.js", "ace-view.js", "basin-labels.js",
   "preferences.js", "workspace.js", "workspace.css", "agency.js", "desk.js",
   "app.js", "device.js", "touch.css", "instruments.css",
   "corners.js", "uikit-g2.js",
@@ -24,7 +25,7 @@ const paths = new Set([
   "cloud-clock.js",
   "cloud-compositor.js",
   "cloud-detail.js",
-  "cloud-field.js",
+  "cloud-field.js","cloud-steps.js","cloud-motion.js",
   "cloud-overturning.js",
   "cloud-sampling.js", "cloud-parcels.js", "marine-cells.js", "satellite-view.js", "bitmap-alpha.js",
   "cloud-kernel.js",

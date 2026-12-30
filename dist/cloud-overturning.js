@@ -35,13 +35,14 @@ export function cloudDepth(t,rh,excess,deficit,shear,loading,trigger,top){
 // the parent atmosphere. Exchange between a precipitating updraft and
 // adjacent columns over ~2–3 cloud depths. Never wrap a patch, force a
 // return inside the resolved core, or exchange vapour across the eye.
-export function bandReturn(f) {
+export function bandReturn(f,dt=0) {
   const {width:w,height:h,n,kmx,kmy,water,cold,convection,coreSupport,lift,sink}=f;
   const mid=h>>1,dx=kmx[mid],dy=kmy[mid];
   if (dx>45 || dy>45 || w<6 || h<6) return;
   const plume=f.bandPlume??=new Float32Array(n);
   const change=f.bandExchange??=new Float32Array(n);
   change.fill(0);
+  if(dt>0)triggerPlumes(f,dt);
   for(let i=0;i<n;i++){
     const active=convection[i]/(.16+convection[i]);
     const loaded=cold[i]/(1.5+cold[i]);
@@ -71,6 +72,46 @@ export function bandReturn(f) {
     lift[i]+=rate;
     if(rate<0) sink[i]-=rate*(.16+.41*cold[i]/(1+cold[i]));
   }
+}
+
+// An advancing, rain-cooled outflow lifts warmer parcels along its leading
+// edge. A new tower can also grow where moist inflow meets a previous cell.
+// Heat release and the cold pool are advected by the solver, not an age
+// curve or a random flash. Supply only vertical forcing: condensation still
+// consumes vapour and subsequent rain/mixing extinguish the burst.
+export function triggerPlumes(f,dt) {
+  const {width:w,height:h,water,cold,convection,lift,sink,vapor,temperature,
+    land,seaCooling,envFields:e,kmx,kmy}=f;
+  const sx=Math.max(1,Math.round(16/kmx[h>>1]));
+  (f.poolRecovery??=new Float32Array(cold.length)).fill(1);
+  const sy=Math.max(1,Math.round(16/kmy[h>>1])),dy=sy*w;
+  for(let y=sy;y<h-sy;y++){
+    for(let i=y*w+sx,end=(y+1)*w-sx;i<end;i++){
+      if(land[i]||sink[i]>.24||e.shear[i]>=26)continue;
+      const edge=Math.max(cold[i+sx],cold[i-sx],cold[i+dy],cold[i-dy])-cold[i];
+      const head=ramp((edge-.06)/.9),forced=ramp(lift[i]*8);
+      if(head+forced===0)continue;
+      const t=temperature[i],surf=e.sst[i]-seaCooling[i];
+      const fuel=ramp((surf-23)*.18)*ramp((surf-t-.18)/2.6);
+      if(!fuel)continue;
+      const moisture=ramp((vapor[i]/(3.8*Math.exp(.059*t))-.71)/.29);
+      const trigger=forced*ramp((convection[i]-.007)/.13);
+      // Turbulent mixing warms rain-cooled boundary air more quickly
+      // over a rough warm sea. Without this term the 8 h cold pool
+      // lifetime inhibits repeated convection even in saturated inflow.
+      // Use the local wind and sensible heat deficit, not track intensity.
+      const speed2=f.u[i]*f.u[i]+f.v[i]*f.v[i];
+      const exchange=fuel*speed2/(speed2+160*160);
+      const recovery=exchange*ramp(cold[i]/1.4);
+      const spent=ramp((cold[i]+.39*water[i]-.8)/3.9);
+      const response=fuel*moisture*(1-spent)*(1-ramp((e.shear[i]-8)/18))*(1-ramp(sink[i]/.24));
+      lift[i]+=response*(.32*head+.11*trigger+.18*recovery*forced)*(1-ramp((lift[i]-.24)/.68));
+      // Use a separate array: neighbouring gust fronts must see the same
+      // old temperature deficit regardless of row traversal direction.
+      if(exchange>0)f.poolRecovery[i]=1/(1+dt*.22*exchange);
+    }
+  }
+  for(let i=0;i<cold.length;i++)cold[i]*=f.poolRecovery[i];
 }
 
 // This pass reads only the old sounding. Partition at complete latitude

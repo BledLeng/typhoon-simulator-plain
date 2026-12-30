@@ -1,8 +1,7 @@
-// A diagnosed water-equivalent rate, not radar data. The moist kernel removes
-// (c -.3) * (1 - exp(-dt/4)) g/kg. Recover that flux from the remaining
-// liquid, excluding elevated ice and the separate low clouds inside the eye.
-// The single-layer model approximates precipitating column mass with 1.6–8
-// tonnes/m² depending on resolved updrafts. One g/kg × one tonne/m² = 1 mm.
+import {flaq_snowShare} from './marine.generated.js';
+
+// Legacy snapshots have no falling-water store. Only reconstruct the
+// old sink until the first step produces an actual surface measurement.
 const flux=dt=>Math.expm1(dt/4)/dt;
 const globalFlux=flux(.5),innerFlux=flux(.125);
 export function rainRate(water,convection,coefficient=globalFlux){
@@ -11,17 +10,33 @@ export function rainRate(water,convection,coefficient=globalFlux){
   return (water-.3)*coefficient*(1.6+6.4*c/(c+.045));
 }
 const smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
-export const snowFraction=temperature=>smooth((2-temperature)/3);
+export function snowFraction(temperature,vapor){
+  if(temperature>=7)return 0;
+  if(temperature<=-1)return 1;
+  const sat=3.8*Math.exp(.059*temperature);
+  return flaq_snowShare(temperature,vapor??sat,sat);
+}
 export const maxRate=20;
+export const rateUnits=512;
+export function rateText(rate){
+  return !rate?'0':rate<.01?'<0.01':rate<.1?rate.toFixed(2):rate.toFixed(1);
+}
 
-// Store sqrt(rate) for precision near drizzle. Only sent when this layer
-// is active. Both the cursor and renderer sample this exact field.
+// Two 16-bit fixed-point fluxes (mm/h) in a filterable RGBA8 texture.
+// Interpolate total and snow water separately, not sqrt(rate) or phase:
+// dry neighbours neither erase a shower nor turn it into snow. The colour
+// scale stops at 20 mm/h, the underlying measurement does not.
 function grid(f,coefficient){
-  const bytes=new Uint8Array(f.n*2);
+  const bytes=new Uint8Array(f.n*4);
+  const measured=f.hasPrecipitation?f.landedRate:null;
   for(let i=0;i<f.n;i++){
-    const rate=rainRate(f.water[i],f.convection[i],coefficient);
-    if(rate)bytes[2*i]=Math.round(255*Math.sqrt(Math.min(1,rate/maxRate)));
-    bytes[2*i+1]=Math.round(255*snowFraction(f.temperature[i]));
+    const rate=measured?measured[i]:rainRate(f.water[i],f.convection[i],coefficient);
+    const total=Math.min(65535,Math.round(rate*rateUnits));
+    if(!total)continue;
+    const snow=Math.round(total*snowFraction(f.temperature[i],f.vapor?.[i]));
+    const j=i*4;
+    bytes[j]=total>>8;bytes[j+1]=total&255;
+    bytes[j+2]=snow>>8;bytes[j+3]=snow&255;
   }
   return {width:f.width,height:f.height,bytes};
 }
@@ -44,12 +59,15 @@ function read(g,u,v,out,weight,wrap){
   const w=g.width,h=g.height,a=g.bytes;
   const x=u*w-.5,y=Math.max(0,Math.min(h-1.00001,v*h-.5));
   const col=Math.floor(x),row=Math.floor(y),fx=x-col,fy=y-row;
-  const left=wrap?(col+w)%w:Math.max(0,col);
-  const right=wrap?(left+1)%w:Math.min(w-1,col+1);
-  const j=2*(row*w+left),k=2*(row*w+right);
+  const left=wrap?(col+w)%w:Math.min(w-1,Math.max(0,col));
+  const right=wrap?(left+1)%w:Math.max(0,Math.min(w-1,col+1));
+  const j=4*(row*w+left),k=4*(row*w+right),stride=w*4;
   for(let c=0;c<2;c++){
-    const top=a[j+c]+fx*(a[k+c]-a[j+c]),bottom=a[j+c+w*2]+fx*(a[k+c+w*2]-a[j+c+w*2]);
-    out[c]+=weight*((top+fy*(bottom-top))/255-out[c]);
+    const l=j+c*2,r=k+c*2;
+    const nw=a[l]*256+a[l+1],ne=a[r]*256+a[r+1];
+    const sw=a[l+stride]*256+a[l+stride+1],se=a[r+stride]*256+a[r+stride+1];
+    const top=nw+(ne-nw)*fx,bottom=sw+(se-sw)*fx;
+    out[c]+=weight*((top+fy*(bottom-top))/rateUnits-out[c]);
   }
 }
 export function samplePrecipitation(map,u,v,out=[0,0]){
@@ -70,7 +88,7 @@ export function samplePrecipitation(map,u,v,out=[0,0]){
     const r2=dx*dx+dy*dy;
     if(r2<.25)read(nest,dx+.5,dy+.5,out,nest.weight*(1-smooth((r2-.09)/.16)),false);
   }
-  out[0]=out[0]*out[0]*maxRate;
+  out[1]=out[0]>0?Math.max(0,Math.min(1,out[1]/out[0])):0;
   return out;
 }
 

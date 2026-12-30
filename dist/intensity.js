@@ -1,6 +1,24 @@
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+// A retained anvil can outlive the heat source. Integrate the convective
+// work done by the resolved columns, not their liquid content. The coarser
+// parent sees only part of the inner wall, so retain a boundary-layer
+// contribution there and do not interpret a mesh handoff as sudden drying.
+export function convectiveWork(s,dt) {
+  const cloud=smooth(.08,.75,s.convection);
+  if(s.kind!=='disturbance'&&s.kind!=='subtropical')return cloud;
+  const resolved=Number.isFinite(s.fieldHeating);
+  const heat=resolved?s.fieldHeating:s.columnHeating;
+  if(!Number.isFinite(heat))return cloud;
+  const old=s.sustainedHeating??heat;
+  const memory=old+(heat-old)*(-Math.expm1(-dt/(heat>old?1.8:3.4)));
+  s.sustainedHeating=memory;
+  const work=smooth(.025,resolved?.59:.45,.75*memory+.25*heat);
+  const inflow=resolved?.18:.44;
+  return inflow*cloud+(1-inflow)*work;
+}
+
 // Angular organization of the heat source matters most in a compact
 // intense vortex. Keep memory through individual convective bursts, motion
 // between nests and eyewall replacement; never set a fixed wind ceiling.

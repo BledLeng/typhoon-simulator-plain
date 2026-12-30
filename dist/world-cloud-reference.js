@@ -95,7 +95,7 @@ export class CpuWorldObserver{
        }
        const available=.29*Math.max(0,active);
        rise[i]+=extra*available/(available+extra+.00001);
-       dry[i]+=(s.eye||0)*1.15*Math.exp(-((r/Math.max(5,rm*.80))**2));
+       if(!nest)dry[i]+=(s.eye||0)*1.15*Math.exp(-((r/Math.max(5,rm*.80))**2));
      }
    }
  }

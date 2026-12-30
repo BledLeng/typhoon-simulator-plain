@@ -26,7 +26,7 @@ try {
     if(process.env.ENV_STRIPES==='0')source=source.replace('if(this.kernel?.team){','if(false){');
     source=source.replace('this.envTime = hours;','const envStart=performance.now();this.envTime = hours;')
       .replace('initSnow(this);','initSnow(this);if(this.periodic&&globalThis.stages)globalThis.stages.environment=performance.now()-envStart;');
-    for(const [key,token] of [['flow','this.flow(systems, reuseGeometry, dt);'],['plumes','if(this.periodic)overturn(this,dt);\n    else bandReturn(this);'],
+    for(const [key,token] of [['flow','this.flow(systems, reuseGeometry, dt);'],['plumes','if(this.periodic)overturn(this,dt);\n    else bandReturn(this,dt);'],
       ['moist','this.kernel.step(this, dt, transported);'],['snow','advanceSnow(this,dt);'],
       ['ice','this.upperCloud?.advance(this, systems, dt);']]){
       assert.ok(source.includes(token),token);

@@ -16,10 +16,10 @@ compile() {
 export_memory=
 if link --help | grep -q -- '--export-memory '; then export_memory=--export-memory; fi
 compile
-link --no-entry --export=step --export=__heap_base $export_memory \
+link --no-entry --export=rain_abi --export=step --export=__heap_base $export_memory \
   --allow-undefined --initial-memory=131072 --max-memory=268435456 "$temp/cloud.o" -o "$temp/cloud-kernel.wasm"
 compile -matomics -mbulk-memory
-link --no-entry --export=step --export=predict --export=prepare --export=__stack_pointer --export=__heap_base \
+link --no-entry --export=rain_abi --export=step --export=predict --export=prepare --export=__stack_pointer --export=__heap_base \
   --import-memory --shared-memory --allow-undefined --initial-memory=131072 --max-memory=268435456 \
   "$temp/cloud.o" -o "$temp/cloud-parallel.wasm"
 mv "$temp/cloud-kernel.wasm" dist/cloud-kernel.wasm

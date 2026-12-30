@@ -113,14 +113,14 @@ export class UpperCloud {
       });
     }
 
-    // After subtracting rain the excess c-.3 is the original excess times
-    // exp(-dt/4). Diagnose the removed flux, not a second cloud source from
-    // wind speed. Keep a temporary elevated fraction out of the moist solver.
-    const removed = Math.expm1(dt / 4);
+    // Detrain only from diagnosed cloud loss, never rain advected below it.
+    const formation=f.hasPrecipitation?f.fallout:null;
+    const removed=formation?0:Math.expm1(dt/4);
     for (let y = 0, i = 0; y < h; y++) {
       const sx = dt / kmx[y], sy = dt / kmy[y];
       for (let x = 0; x < w; x++, i++) {
-        if (ice[i] < .0001 && water[i] <= .3) continue;
+        const cloudLoss=formation?formation[i]*dt:Math.max(0,water[i]-.3)*removed;
+        if (ice[i] < .0001 && !cloudLoss) continue;
         const deep = convection[i] / (convection[i] + .04);
         // Strong plumes detrain into slower-sublimating anvils. Dilute edges
         // exposed to a dry sheared layer erode first, not the entire deck.
@@ -137,7 +137,7 @@ export class UpperCloud {
         const previousTop=f.outflowTop?.[i]??0;
         const active=Math.max(deep,.70*previousTop);
         const loft=unit((Math.max(depth,previousTop*16)-8)/7);
-        const source = Math.max(0,water[i]-.3)*removed*active*Math.max(frozen,loft)
+        const source = cloudLoss*active*Math.max(frozen,loft)
           *(.27+.19*active+.27*loft);
         const exposed = .04/(.04+ice[i]);
         // Ice aggregation accelerates fallout in dense anvils. Dilute

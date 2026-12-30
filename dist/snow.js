@@ -50,17 +50,14 @@ export function advanceSnow(f,dt) {
     const i=landCells[k];
     const t=temperature[i]+(envFields.temperature[i]-temperature[i])*response;
     temperature[i]=t;
-    if(t>=2 && !snowpack[i])continue;
-    const amount=rainRate(water[i],convection[i],coeff)*dt;
-    const frozen=amount*snowFraction(t);
+    const amount=(f.hasPrecipitation?f.landedRate[i]:rainRate(water[i],convection[i],coeff))*dt;
+    if(!amount && !snowpack[i])continue;
+    const frozen=amount*snowFraction(t,f.vapor?.[i]);
     const melt=Math.min(snowpack[i]+frozen,Math.max(0,t)*(.125*dt+.012*(amount-frozen)));
     snowpack[i]+=frozen-melt;
-    // The moist kernel already credited total precipitation to the soil.
-    // Hold the frozen fraction in storage until meltwater becomes available.
-    if(melt||frozen){
-      const column=1.6+6.4*convection[i]/(convection[i]+.045);
-      f.soilWater[i]=sat(f.soilWater[i]+.045*(melt-frozen)/column);
-    }
+    // The kernel removed evaporation and drainage. Only liquid and actual
+    // melt infiltrate the parent's 80 mm bucket. Excess runs off.
+    f.soilWater[i]=sat(f.soilWater[i]+(amount-frozen+melt)/80);
   }
 }
 

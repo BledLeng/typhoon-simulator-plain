@@ -8,7 +8,9 @@ A typhoon moves west across the Philippine Sea. Where did it take the most heat 
 
 Circling runs a global cyclone simulation on your device. Start with a random world or create a disturbance and steer it yourself. **All storms and satellite images here are simulated. This is not a forecast or live weather feed.**
 
-**[Circling 1.0.18](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.18)** · [Warm core analysis, 2.5D and cloud changes](docs/1.0.18.md)
+**[Circling 1.0.22](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.22)** · [Cold surges, rain and snow, continuous 2.5D playback and ACE](docs/1.0.22.md#english)
+
+In winter, release a cold surge north of a mountain range. Compare **Cold air** on either side of a pass, then look at **Precipitation** and **Snow cover & ice**. The strength you set belongs to the source. The model does not subtract that same number from every place along the route.
 
 ## Downloads
 
@@ -34,7 +36,9 @@ Turn on **Weather agency** and optionally **Pause on detection**. Select a syste
 
 Select a storm and open **Observations → Warm core analysis**. Switch between ATMS and AMSU-A at the same time step. A larger footprint can average the eye together with the surrounding eyewall. **Quality** measures how well the simulated scan resolves the core, not how strong the cyclone is.
 
-Open **2.5D view** to orbit around the same cloud field. Drag to change the angle, scroll or pinch to zoom. The relief comes from modeled cloud columns, not a measured three-dimensional volume. [How to read the plots and the new cloud model](docs/1.0.18.md).
+Open **2.5D view** to play the storm's recorded frames. Orbit and zoom while playback continues. The relief comes from modeled cloud columns, not a measured three-dimensional volume. [How to read the plots](docs/1.0.18.md).
+
+In the rankings, **ACE** tracks accumulated cyclone energy. Tropical and subtropical systems contribute at 00, 06, 12 and 18 model hours if their one-minute winds reach 34 kt. The basin at each sample gets the credit; giving a storm a new grade does not alter its wind. Older saves start counting when resumed.
 
 ## One storm, four questions
 

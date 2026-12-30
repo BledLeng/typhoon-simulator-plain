@@ -45,7 +45,9 @@ export const refreshGlobe=()=>{if(home.open)orbit.snapshot()};
 function sync(){
   if(!game)return;
   game.previousTime=null;
-  game.clouds.enableArchive(!!lib?.items.size);
+  // The built-in 2.5D viewer shares the bounded history with optional
+  // plugins. Deleting the last plugin must not discard a running track.
+  game.clouds.enableArchive(true);
   game.invalidate();
 }
 function localize(){
@@ -323,7 +325,6 @@ export async function openTrack(id,slot){
       openPlate(mod,id,{storm:s,frames,index:bar.valueAsNumber,slot})));
     msg(!track.length?say('这份旧存档没有保留路径。','Track not recorded in this save.'):
       !frames.length?say('仅存路径，没有可用的历史云图。','Track only. No satellite frames retained.'):
-      !lib?.items.size?say('请先添加卫星云图插件。','Add a satellite plugin to export.'):
       say('已保留 '+frames.length+' 个观测时刻，可点选路径。',frames.length+' observations. Select a point on the track.'));
   }catch{
     if(!signal.aborted)msg(say('无法读取这条历史记录。','Could not read this record.'));

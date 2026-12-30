@@ -7,7 +7,8 @@ __attribute__((import_module("math"), import_name("exp"))) double exp(double);
 #define OUT(k,i,v) (((float *)(unsigned long)a[k])[i]=(float)(v))
 enum { Q,C,T,P,U,V,LAND,SEA,SOILT,SOILQ,INFLOW,CORE,LIFT,SINK,DRYMIX,DRYQ,CONV,
  UUP,VUP,SST,THERMH,ACTLIFT,FRONT,ACTSECTOR,AMBILIFT,AMBIT,SATSURF,TARGETQ,
- TRANSPORT,KMX,KMY,Q1,C1,T1,P1,CONV1,SOILT1,SOILQ1,ARCS };
+ TRANSPORT,KMX,KMY,Q1,C1,T1,P1,CONV1,SOILT1,SOILQ1,ARCS,FALLING,FALLING1,LANDED,FALLOUT };
+unsigned rain_abi(void) { return 3; }
 // Nest-only rotation corrections in km, shared with the reference solver.
 #define ARC(k) (periodic?0.:F(ARCS,4*i+(k)))
 static double min(double a,double b){return a<b?a:b;}
@@ -53,7 +54,7 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
   prepare();
   if(transported==2)predict(w,h,periodic,dt,a,begin,end);
   const double convectionResponse=1-exp(-dt/1.5),relaxT=1-exp(-dt/24),relaxQ=1-exp(-dt/18);
-  const double condenseRate=1-exp(-dt*3),rainRate=1-exp(-dt/4),coldRate=1-exp(-dt/8);
+  const double condenseRate=1-exp(-dt*3),coldRate=1-exp(-dt/8);
   for(unsigned y=begin;y<end;y++) {
     const double kmx=F(KMX,y),kmy=F(KMY,y);
     const double mixX=min(.12,18*dt/(kmx*kmx)),mixY=min(.12,18*dt/(kmy*kmy));
@@ -93,7 +94,7 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
       const double divergence=(F(U,right)-F(U,left))/(2*kmx)-(F(V,below)-F(V,above))/(2*kmy);
       const int ocean=F(LAND,i)==0;
       const double surfaceT=ocean?F(SST,i)-F(SEA,i):F(SOILT,i);
-      const double wet=ocean?1:smooth(.35,.85,F(SOILQ,i));
+      const double wet=ocean?1:smooth(.06,.68,F(SOILQ,i));
       const double rh=q/sat(t);
       const double thermal=wet*smooth(19,29,surfaceT)*smooth(.5,3,surfaceT-t)*smooth(.55,.95,rh)*D(THERMH,i)*D(ACTLIFT,i);
       const double frontal=F(FRONT,i)*smooth(.6,.95,rh)*.1;
@@ -116,6 +117,8 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
       if(F(SINK,i)>0)q+=(min(q,saturation*.6)-q)*(1-exp(-F(SINK,i)*dt*2));
       const double resolvedCloud=max(0,q-saturation);
       double target=ocean?flaq_marineTarget(q,c,saturation,D(ACTSECTOR,i),F(SINK,i)):0;
+      if((!ocean||F(FRONT,i)>.08)&&(uplift>0||F(FRONT,i)>.02))
+        target=max(target,flaq_liftedTarget(q,c,saturation,uplift,F(FRONT,i),F(SINK,i)));
       if(ocean && wind>9 && surfaceT>19 && target<.21){
         target=max(target,flaq_shallowTarget(q,c,saturation,wind,surfaceT-t,D(ACTSECTOR,i),uplift,F(SINK,i)));
       }
@@ -125,16 +128,32 @@ void step(unsigned w,unsigned h,int periodic,int transported,double dt,unsigned 
       q-=condensed;c+=condensed;t+=condensed*1.8;
       const double evaporated=flaq_reevaporation(c,q,saturation,target,F(SINK,i),dt);
       c-=evaporated;q+=evaporated;t-=evaporated*1.8;
-      const double rain=max(0,c-.3)*rainRate;c-=rain;
+      const double airborne=F(FALLING,j)*aa+F(FALLING,jr)*ab+F(FALLING,j+w)*ba+F(FALLING,jr+w)*bb;
+      double landed=0,loss=0,virga=0;
+      if(c>.039 || airborne>0){
+        const double below=condensed==evaporated?saturation:sat(t);
+        const double ice=flaq_snowShare(t,q,below),heating=F(CONV1,i);
+        loss=flaq_precipitationLoss(c,airborne,uplift,F(FRONT,i),heating,ice,dt);
+        c-=loss;
+        const double produced=loss*flaq_rainColumn(heating,F(FRONT,i),uplift);
+        const double available=airborne+produced;
+        virga=flaq_virgaLoss(available,below-q,dt);
+        q+=virga;t-=virga*1.8;
+        const double remaining=available-virga;
+        landed=remaining<1e-8?remaining:flaq_surfaceAmount(remaining,produced,ice,dt);
+        OUT(FALLING1,i,remaining-landed);
+      }else OUT(FALLING1,i,0);
+      OUT(LANDED,i,landed/dt);OUT(FALLOUT,i,loss/dt);
       // Concurrent stripes write only scratch. Do not partially commit soil
       // moisture if a stalled helper requires the coordinator to retry.
       if(!ocean){
-        OUT(transported==3?SOILQ1:SOILQ,i,clamp(F(SOILQ,i)+rain*.045-evaporation*.012-dt*.0015,0,1));
+        const double liquid=periodic||!landed?0:landed*(1-flaq_snowShare(t,q,sat(t)));
+        OUT(transported==3?SOILQ1:SOILQ,i,flaq_soilBalance(F(SOILQ,i),liquid,evaporation,dt));
         OUT(transported==3?SOILT1:SOILT,i,F(SOILT,i)+(F(AMBIT,i)-F(SOILT,i))*relaxT-evaporation*.12);
       }else if(transported==3){
         OUT(SOILQ1,i,F(SOILQ,i)); OUT(SOILT1,i,F(SOILT,i));
       }
-      cold+=rain*.8+evaporated*.5-cold*coldRate;
+      cold+=loss*.8+evaporated*.5+virga-cold*coldRate;
       OUT(Q1,i,clamp(q,0,40));OUT(C1,i,clamp(c,0,8));OUT(T1,i,t);OUT(P1,i,clamp(cold,0,8));
     }
   }

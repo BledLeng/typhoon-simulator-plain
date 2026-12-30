@@ -1,3 +1,4 @@
+import {MAX_NESTS} from './cloud-steps.js';
 import {radiusOfMaximumWind} from './simulation.js?v=eye-42';
 import {project} from './map-math.js';
 import {outflowJet} from './upper-cloud.js';
@@ -12,7 +13,7 @@ export function thermalColumns(f,details,systems,w,h){
     seed:f.seed,hour:f.time};
   for(const [id,n] of details.patches){
     const s=systems.find(x=>x.id===id);
-    if(!s||profiles.length===3||n.width<64||n.height<64)continue;
+    if(!s||profiles.length===MAX_NESTS||n.width<64||n.height<64)continue;
     const maturity=Math.min(1,Math.max(0,(f.time-n.createdAt)/3));
     const weight=maturity*(n.detailWeight??1)*(s.organization||0);
     if(!(weight>0))continue;
@@ -42,7 +43,7 @@ export function thermalColumns(f,details,systems,w,h){
 
 // Camera independent compact observing channels, not composited storm images.
 // Top: advection, marine boundary layer, cloud height (km). Bottom: up to
-// three moving meshes, retaining the original water, low cloud and updrafts.
+// four moving meshes, retaining the original water, low cloud and updrafts.
 // Fields, wind and the visible sensor are independent at every cell. A
 // worker produces a complete row range using the same Float32 humidity
 // sample as the display. The shared strip never leaves the solver thread.
@@ -96,7 +97,7 @@ export function visibleChannels(f,details,systems,windData,light){
   else lightRows(f,windData,pixels,0,height);
   for(const [id,nest] of details.patches){
     const storm=systems.find(s=>s.id===id);
-    if(!storm||meshes.length>=3||(meshes.length+1)*160>width||nest.width!==160||nest.height!==160)continue;
+    if(!storm||meshes.length>=MAX_NESTS||(meshes.length+1)*160>width||nest.width!==160||nest.height!==160)continue;
     const {lon,lat,wind,eye,organization}=storm;
     const p=project(lon,lat),q=nest.point(lon,lat);
     const maturity=Math.min(1,Math.max(0,(f.time-nest.createdAt)/3));

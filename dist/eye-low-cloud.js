@@ -13,7 +13,11 @@ export const lowCloudVisibleAlpha=w=>-Math.expm1(-5*Math.max(0,w));
 // before an optical opening is visible through the canopy.
 export function wallSubsidence(s,shear) {
   const hybrid=s.subtropicality??Number(s.kind==='subtropical');
-  return smooth(48,72,s.wind)*smooth(.5,.84,s.coreSymmetry??0)
+  const closure=s.wallSupport??s.fieldClosure;
+  const heating=Number.isFinite(s.fieldHeating)?s.sustainedHeating??s.fieldHeating:null;
+  const overturn=Number.isFinite(heating)?smooth(.27,.82,heating):1;
+  const coherent=Number.isFinite(closure)?(.18+.82*smooth(.17,.83,closure)):1;
+  return smooth(42,72,s.wind)*smooth(.45,.83,s.coreSymmetry??0)*overturn*coherent
     *smooth(.25,.72,s.warmCore??0)*smooth(.55,.88,s.organization)
     *(1-smooth(8,20,shear))*(1-smooth(.15,.7,s.dryIntrusion||0))
     *(s.eyewallCycle?.inner??1)*(1-hybrid);

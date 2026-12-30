@@ -108,6 +108,7 @@ export class CloudPresentation {
         mix(from,a,b,this.alpha); fromId = -this.frameId;
       }
     }
+    this.exposures=transition&&from===b&&this.hour-this.fromHour===.5?frame.exposures:null;
     this.spare = a && !a.close && a !== from && a.width === image.width && a.height === image.height ? a : null;
     if (a !== from) a?.close?.();
     if (b !== a && b !== from) b?.close?.();
@@ -117,11 +118,11 @@ export class CloudPresentation {
     this.started = now;
   }
   paint(now, force = false) {
-    const dt = 1000/(this.rate>1 ? 60 : 30);
-    if (!this.current || (!force && (!this.active || now-this.lastPaint < dt-.7))) return false;
+    // Called once by the map's animation frame. A slower model clock changes
+    // displacement per refresh, never the number of refreshes shown.
+    if (!this.current || (!force && (!this.active || now<=this.lastPaint))) return false;
     if(this.queued)this.advance(now);
-    this.lastPaint = !force && Number.isFinite(this.lastPaint) ?
-      this.lastPaint+dt*Math.floor((now-this.lastPaint+.7)/dt) : now;
+    this.lastPaint = now;
     this.alpha = this.duration ? Math.min(1, Math.max(0,(now-this.started)/this.duration)) : 1;
     this.active = this.alpha < 1||!!this.queued; this.serial++; return true;
   }
@@ -132,7 +133,7 @@ export class CloudPresentation {
         const thermal=this.thermal??=new ThermalView(true);
         const {a,b}=bounds[0],sx=this.current.width/(b.x-a.x),sy=this.current.height/(b.y-a.y);
         const rect=()=>[-a.x*sx,-a.y*sy,width*sx,height*sy];
-        thermal.draw(ctx,this.layer,this.previous,this.current,this.alpha,rect,width,height,dpr,this.thermalData);
+        thermal.draw(ctx,this.layer,this.previous,this.current,this.alpha,rect,width,height,dpr,this.thermalData,this.exposures);
         return;
       }catch(e){
         console.warn('Thermal map fallback:',String(e));this.thermal?.dispose();this.thermal=null;this.noThermal=true;

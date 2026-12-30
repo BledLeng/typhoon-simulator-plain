@@ -6,6 +6,7 @@ import {warmAnalysis,levels} from '../dist/warm-core.js';
 import {compactObservation} from '../dist/cloud-archive.js';
 import {flashEnergy,cell} from '../dist/thunder.js';
 import {project} from '../dist/map-math.js';
+import {reliefTimeline} from '../dist/observation-time.js';
 
 function frame(){
   const tile=(n,channels)=>{
@@ -22,6 +23,28 @@ function frame(){
       top:project(0,18).y,bottom:project(0,10).y},
     ir:{profiles:[{id:7,rm:33,inner}],samples:tile(240,[0,0,0,0])}};
 }
+test('2.5D plays solved columns across the date line and never invents missing days',()=>{
+  const a=frame(),b=frame(),c=frame();
+  a.seasonDay=305;b.hour=a.hour+.5;b.storm.lon=-179.8;b.storm.pressure-=3;
+  b.ir.profiles[0].inner[0]=120;
+  c.hour=120;
+  const sample=reliefTimeline([a,b,c]);
+  assert.equal(sample(0),a);
+  assert.equal(sample(1),b);
+  assert.equal(sample(1.5),b);
+  assert.equal(sample(2),c);
+  const mid=sample(.5);
+  assert.equal(mid.seasonDay,305);
+  assert.equal(mid.hour,18.25);
+  assert.ok(Math.abs(mid.storm.lon-180)<1e-6);
+  assert.equal(mid.storm.pressure,924.5);
+  assert.equal(mid.inner[0],98);
+  assert.equal(a.ir.profiles[0].inner[0],76);
+  assert.equal(mid.ir.a,a.ir);assert.equal(mid.ir.b,b.ir);
+  assert.equal(mid.ir.t,.5);
+  assert.equal(mid.rmw,33);
+  assert.equal(reliefTimeline([c])(0),c);
+});
 test('ATMS and AMSU: finite swath through the date line, real footprint differences and stable compact output',()=>{
   const f=frame(),compact=compactObservation(f);
   assert.equal(compact.ir,undefined);

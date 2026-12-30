@@ -1,7 +1,9 @@
+import {MAX_NESTS} from './cloud-steps.js';
 import {straightBitmapUpload} from './bitmap-alpha.js';
 import {solarPosition} from './day-night.js?v=global-39';
 import {uploadParcels,parcelGLSL} from './cloud-parcels.js';
 import {InnerAtlas,innerGLSL} from './inner-columns.js';
+import {ExposureAtlas,motionGLSL} from './cloud-motion.js';
 import {project} from './map-math.js';
 import {scanLightGLSL,visibleOpacityGLSL} from './cloud-shadow.js?v=cloud-material-49';
 
@@ -20,8 +22,8 @@ layout(location=0) out vec4 result;
 layout(location=1) out vec4 columnData;
 uniform sampler2D sky0,sky1,aux0,aux1,grain;
 uniform vec2 straightAlpha;
-uniform vec4 plane,core[6],grid[6],state[6],jet[6];
-uniform vec2 drift[6];
+uniform vec4 plane,core[${2*MAX_NESTS}],grid[${2*MAX_NESTS}],state[${2*MAX_NESTS}],jet[${2*MAX_NESTS}];
+uniform vec2 drift[${2*MAX_NESTS}];
 uniform vec3 sun;
 uniform float time,dt,phase,scale,top,diurnal;
 const float tau=6.28318530718;
@@ -58,6 +60,7 @@ vec4 readAir(sampler2D columns,vec2 p,int i){
 }
 ${parcelGLSL}
 ${innerGLSL}
+${motionGLSL}
 ${visibleOpacityGLSL}
 ${scanLightGLSL}
 // Cubic reconstruction of the four solved channels. Four paired linear
@@ -96,7 +99,7 @@ vec2 wallRay(sampler2D columns,vec2 ij,vec2 skew,int j,vec2 rel,vec2 tilt,float 
   return vec2(1.-through,height/max(.001,1.-through));
 }
 vec4 sampleSky(sampler2D sky,sampler2D columns,int offset,vec2 p,float age,out vec4 env,out vec4 wall,out vec3 flow,out vec4 exhaust,out float relief,out float fidelity,out vec3 volume){
-  env=readAir(columns,p,offset/3);
+  env=readAir(columns,p,offset/NESTS);
   vec2 point=p;
   wall=vec4(0.);
   flow=vec3(0.);
@@ -104,8 +107,8 @@ vec4 sampleSky(sampler2D sky,sampler2D columns,int offset,vec2 p,float age,out v
   relief=0.;
   fidelity=0.;
   volume=vec3(0.);
-  float sum=0.,runnerUp=0.;
-  for(int n=0;n<3;n++){
+  float sum=0.,runnerUp=0.,vortex=0.;
+  for(int n=0;n<NESTS;n++){
     int j=offset+n;
     vec4 s=state[j];
     if(s.w<.001)continue;
@@ -113,9 +116,9 @@ vec4 sampleSky(sampler2D sky,sampler2D columns,int offset,vec2 p,float age,out v
     vec2 r=delta(p,h.xy+age*drift[j])*h.z;
     float len=length(r),q=len/h.w;
     if(len>1250.)continue;
-    float speed=s.x*min(q,pow(max(1.,q),-.64));
-    float omega=.44*speed/max(.5,len);
+    float omega=columnSpin(s.x/h.w,q);
     float mask=(1.-smoothstep(1.65,5.5,q))*s.w;
+    vortex=max(vortex,mask);
     vec2 source=turn(age*omega)*r;
     point+=mask*((source-r)/h.z-age*drift[j]);
     vec2 ij=g.xy+source*g.zw;
@@ -131,6 +134,7 @@ vec4 sampleSky(sampler2D sky,sampler2D columns,int offset,vec2 p,float age,out v
     }
     if(weight<.001)continue;
     vec4 column=innerColumn(columns,ij);
+    column.rb=movingColumn(j,r,q,column.rb);
     float sub=resolveInner(j,q);
     if(sub>0.)column.rgb=mix(column.rgb,innerSample(j,source/h.w),sub);
     float cloud=pow(column.r*255./79.,2.);
@@ -145,13 +149,15 @@ vec4 sampleSky(sampler2D sky,sampler2D columns,int offset,vec2 p,float age,out v
     float columnHeight=weight*(column.b*.52+cloud/(cloud+2.)*.48);
     vec3 sampleVolume=vec3(0.,0.,ice*weight);
     float shell=visibleOpacity(cloud+ice,ice);
-    float gap=1.-smoothstep(.015,.70,cloud);
-    float inner=smoothstep(.08,.48,s.y)*gap*(1.-smoothstep(.85,1.62,q));
+    // The opening is a measured loss of optical depth; the track's eye
+    // index lags the wall by hours. Include elevated ice over the eye.
+    float gap=exp(-2.8*cloud-1.65*ice);
+    float inner=gap*(1.-smoothstep(.70,1.46,q));
     // A 15 km global detector pixel can span both the eye and eyewall.
     // Where an open eye is actually resolved, reconstruct its radiance
     // from the finer columns before scattering and the shadow ray pass.
-    float coreQuality=weight*smoothstep(.15,.45,s.y)*(1.-smoothstep(1.18,2.95,q));
-    float flank=weight*smoothstep(.18,.54,s.y)*(1.-smoothstep(1.02,1.63,q));
+    float coreQuality=weight*(1.-smoothstep(1.18,2.95,q));
+    float flank=weight*sub*(1.-smoothstep(1.02,1.63,q));
     if(flank>.001){
       vec2 tilt=source*(clamp(.20*h.w,3.,9.)/max(len,.33*h.w));
       vec2 hit=wallRay(columns,ij,tilt*g.zw,j,source/h.w,tilt/h.w,sub);
@@ -169,7 +175,9 @@ vec4 sampleSky(sampler2D sky,sampler2D columns,int offset,vec2 p,float age,out v
   // In the saddle between vortices, ease into the shared moving-air
   // field rather than jumping abruptly to a different rotation origin.
   flow.z*=1.-smoothstep(.67,.998,runnerUp/max(.0001,abs(flow.z)));
-  return readSky(sky,point,offset/3);
+  vec2 wind=env.xy*255.-128.;
+  point-=(1.-vortex)*age*wind*(cosh(p.y)/6371.)*inversesqrt(1.+dot(wind,wind)/14400.);
+  return readSky(sky,point,offset/NESTS);
 }
 // Local shear coordinates for tangled, sweeping cloud sheets. Derivatives
 // must be evaluated *before* changing cell IDs; otherwise a diagonal on a
@@ -232,7 +240,7 @@ void main(){
   // one set of curved departures, subcolumns and slant paths.
   vec4 a,b;
   if(phase<1.)a=sampleSky(sky0,aux0,0,p,dt*phase,e0,w0,m0,j0,z0,k0,f0);
-  if(phase>0.)b=sampleSky(sky1,aux1,3,p,dt*(phase-1.),e1,w1,m1,j1,z1,k1,f1);
+  if(phase>0.)b=sampleSky(sky1,aux1,NESTS,p,dt*(phase-1.),e1,w1,m1,j1,z1,k1,f1);
   if(phase<=0.){b=a;e1=e0;w1=w0;m1=m0;j1=j0;z1=z0;k1=k0;f1=f0;}
   if(phase>=1.){a=b;e0=e1;w0=w1;m0=m1;j0=j1;z0=z1;k0=k1;f0=f1;}
   vec3 volume=mix(f0,f1,phase);
@@ -620,9 +628,10 @@ export class SatelliteView{
     });
     uploadParcels(g,seed);
     this.inner=new InnerAtlas(g,program,7);
-    this.grid=new Float32Array(24);this.core=new Float32Array(24);this.state=new Float32Array(24);
-    this.jet=new Float32Array(24);
-    this.drift=new Float32Array(12);
+    this.steps=new ExposureAtlas(g,program);
+    this.grid=new Float32Array(8*MAX_NESTS);this.core=new Float32Array(8*MAX_NESTS);this.state=new Float32Array(8*MAX_NESTS);
+    this.jet=new Float32Array(8*MAX_NESTS);
+    this.drift=new Float32Array(4*MAX_NESTS);
   }
   upload(i,sky,data){
     const g=this.g,t=this.textures;
@@ -643,8 +652,8 @@ export class SatelliteView{
       g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
       g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,sky);
     }
-    for(let n=0;n<3;n++){
-      const k=4*(i*3+n),s=data.meshes[n];
+    for(let n=0;n<MAX_NESTS;n++){
+      const k=4*(i*MAX_NESTS+n),s=data.meshes[n];
       if(!s){this.state[k+3]=0;continue}
       this.core.set([s.x,s.y,s.km,s.rm],k);
       this.grid.set([s.px,s.py,1/(s.dx*s.km),1/(s.dy*s.km)],k);
@@ -659,7 +668,7 @@ export class SatelliteView{
     this.draw(ctx,{previous,current,prior:previous.aux,channels:current.aux,alpha:t,layer:'cloud'},
       box,1800,1350,samples/1800);
   }
-  draw(ctx,frame,box,width,height,dpr){
+  draw(ctx,frame,box,width,height,dpr,target=null){
     const g=this.g,c=this.canvas,u=this.uniforms;
     if(g.isContextLost())throw Error('GL context lost');
     const {previous,current,channels,prior,alpha,layer}=frame;
@@ -667,13 +676,13 @@ export class SatelliteView{
       this.images.reverse();
       this.inner.shift();
       for(const k of [0,2])[this.textures[k],this.textures[k+1]]=[this.textures[k+1],this.textures[k]];
-      for(const array of [this.core,this.grid,this.state,this.jet])array.copyWithin(0,12);
+      for(const array of [this.core,this.grid,this.state,this.jet])array.copyWithin(0,4*MAX_NESTS);
       this.images[1]=null;
     }
     this.upload(0,previous,prior);this.upload(1,current,channels);
     const density=Math.min(dpr,Math.sqrt(2304000/(width*height)));
     const w=Math.ceil(width*density),h=Math.ceil(height*density);
-    if(w!==c.width||h!==c.height){c.width=w;c.height=h}
+    if(!target&&(w!==c.width||h!==c.height)){c.width=w;c.height=h}
     const dx=2*Math.PI/(box.b.x-box.a.x),dy=-2*north/(box.b.y-box.a.y);
     const pad=72,sw=w+2*pad,sh=h+2*pad;
     g.bindFramebuffer(g.FRAMEBUFFER,this.framebuffer);
@@ -689,6 +698,7 @@ export class SatelliteView{
     }
     g.useProgram(this.program);g.viewport(0,0,sw,sh);
     this.inner.bind(g);
+    this.steps.bind(g,frame.exposures,prior.meshes,channels.meshes);
     if(this.straightBitmap)g.uniform2f(u.straightAlpha,+(previous instanceof ImageBitmap),+(current instanceof ImageBitmap));
     if(this.local){
       g.uniform4fv(u.origin,[...prior.origin,...channels.origin]);
@@ -701,8 +711,8 @@ export class SatelliteView{
       const a=prior.meshes[i],j=channels.meshes.findIndex(b=>b.id===a.id);
       if(j<0)continue;
       const b=channels.meshes[j],dx=b.x-a.x;
-      this.drift[2*i]=this.drift[6+2*j]=(dx-2*Math.PI*Math.round(dx/(2*Math.PI)))/dt;
-      this.drift[2*i+1]=this.drift[7+2*j]=(b.y-a.y)/dt;
+      this.drift[2*i]=this.drift[2*(MAX_NESTS+j)]=(dx-2*Math.PI*Math.round(dx/(2*Math.PI)))/dt;
+      this.drift[2*i+1]=this.drift[2*(MAX_NESTS+j)+1]=(b.y-a.y)/dt;
     }
     g.uniform2fv(u.drift,this.drift);
     const sun=solarPosition(hour,channels.season);
@@ -718,10 +728,11 @@ export class SatelliteView{
     g.uniform4fv(u.core,this.core);g.uniform4fv(u.grid,this.grid);g.uniform4fv(u.state,this.state);
     g.uniform4fv(u.jet,this.jet);
     g.drawArrays(g.TRIANGLES,0,3);
-    g.bindFramebuffer(g.FRAMEBUFFER,null);g.viewport(0,0,w,h);
+    g.bindFramebuffer(g.FRAMEBUFFER,target);g.viewport(0,0,w,h);
     g.useProgram(this.lighting);camera(this.lightUniforms);
     g.uniform1f(this.lightUniforms.pad,pad);
     g.drawArrays(g.TRIANGLES,0,3);
+    if(target)g.bindFramebuffer(g.FRAMEBUFFER,null);
     if(ctx)ctx.drawImage(c,0,0,width,height);
   }
   dispose(){this.g.getExtension('WEBGL_lose_context')?.loseContext()}

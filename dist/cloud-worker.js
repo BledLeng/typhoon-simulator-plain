@@ -1,3 +1,4 @@
+import {readExposures} from './cloud-steps.js';
 import { CloudArchive } from './cloud-archive.js';
 import {visibleChannels,thermalColumns} from './cloud-sampling.js';
 import {parcelAtlas} from './cloud-parcels.js';
@@ -79,6 +80,7 @@ async function receive({ data }) {
     // Presentation interpolates completed numerical states on its
     // own clock, so a costly solver step cannot freeze the displayed clouds.
     const blend = 1;
+    details.exposeSteps=steps===1&&(data.layer==='cloud'||data.layer==='day-night'||data.layer.startsWith('ir-'));
     details.update(data.systems, data.env, data.view, data.selectedId);
     // Nests feed atmosphere and core diagnostics only. Satellite products
     // publish one complete globe; never send or overlay a per-storm picture.
@@ -114,6 +116,7 @@ async function receive({ data }) {
     const candidates = field.time - lastCandidates >= 6 ? field.candidates(data.systems) : [];
     if (field.time - lastCandidates >= 6) lastCandidates = field.time;
     const transfers=[bitmap||pixels.buffer];
+    const exposures=readExposures(details,data.systems,profiles??channels?.meshes,transfers);
     if(parcels)transfers.push(parcels.buffer);
     if(channels)transfers.push(channels.pixels.buffer);
     const surface=surfaceSnapshot(field);
@@ -126,7 +129,7 @@ async function receive({ data }) {
     const spectrum=parcels;parcels=null;
     self.postMessage({ spectrum,rain,surface,winter,wind,scalar, width: bitmap?.width ?? (observed?observer.width:field.width), height: bitmap?.height ?? (observed?observer.height:field.height),
       ...(bitmap ? {bitmap} : {buffer:pixels.buffer}),detector,profiles,observation:observer.image?'global-gpu':'global-cpu',
-      hours: data.hours, fieldHours: field.time, seasonDay:field.seasonDay, patches:[], channels, workMs: performance.now() - started,
+      hours: data.hours, fieldHours: field.time, seasonDay:field.seasonDay, patches:[], channels, exposures, workMs: performance.now() - started,
       kernel: field.kernel ? 'wasm-f64' : 'js-reference',lanes:field.kernel?.lanes||1,
       pressureRange: data.layer === 'pressure' ? pressureRange(data.systems) : null,
       diagnostics: details.diagnostics(data.systems), candidates,

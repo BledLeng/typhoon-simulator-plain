@@ -20,7 +20,7 @@ function surfaceAt(lon,lat,m,n,t){
     if(surface[a+1]!==255){sst+=w*(1-t)*surface[a+1];ice+=w*(1-t)*surface[a+2];water+=w*(1-t);}
     if(surface[b+1]!==255){sst+=w*t*surface[b+1];ice+=w*t*surface[b+2];water+=w*t;}
   }
-  return {air:air*.5-84,referenceHeight:z,sst:water>1e-6?sst/(6*water)-3:null,
+  return {air:air*.5-84,referenceHeight:z,waterFraction:Math.min(1,water),sst:water>1e-6?sst/(6*water)-3:null,
     ice:water>1e-6?Math.min(1,ice/(250*water)):0};
 }
 const W = 72, H = 35, stride = W * H * 2;

@@ -1,6 +1,7 @@
 // An educational, reduced-order cyclone model. Units: km, hours, m/s, °C, hPa.
 // This is not a numerical weather prediction or a source of real forecasts.
 import { Ocean } from './ocean.js';
+import {beforeAce,createAce,creditAce,finishAce} from './ace.js';
 import {coldAt, outbreaks, winterTerrain} from './cold-surge.js';
 import {landAir} from './snow.js';
 import { envelope } from './wind-profile.js';
@@ -15,7 +16,7 @@ import { wrapLongitude, longitudeDelta, isMediterranean } from './geography.js';
 import { environmentEventEffects,dissipateEvents } from './environment-config.js?v=global-39';
 import { sampleCirculation, pacificMonsoon, tropicalWave } from './circulation.js?v=monsoon-3';
 import { steeringDepth, steeringFlow } from './steering.js?v=global-39';
-import { thermalWindCapacity, evolveIntensification, wallVentilation } from './intensity.js';
+import { thermalWindCapacity, evolveIntensification, convectiveWork, wallVentilation } from './intensity.js';
 import { tropicalPressureDeficit } from './pressure.js';
 import { flaq_eyeTarget, flaq_eyeTrend } from './eye.generated.js';
 import { subtropicalSupport, evolveSubtropicalTransition, circulationCoreRadius } from './cyclone-phase.js';
@@ -119,7 +120,8 @@ export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(en
   const cold = localCold + pulse.drop / 12;
   const frontLat = hemisphere * (39 + 8 * Math.sin(lon * .035 - hours / 130 + phase));
   const jetFront = Math.exp(-(((lat - frontLat) / 4) ** 2));
-  const front = Math.max(jetFront, pulse.edge / 14);
+  // The leading edge forces ascent, not a second temperature anomaly.
+  const front = Math.max(jetFront, pulse.edge>0 ? Math.tanh(pulse.edge/14) : 0);
   const mediterranean = isMediterranean(lon, lat);
   // Air temperature and open-water temperature have independent monthly
   // baselines. A tropical control no longer warms the entire Arctic Ocean.
@@ -137,7 +139,7 @@ export function sampleEnvironment(env, lon, lat, hours = 0, waves = outbreaks(en
   const hourly=2*Math.PI*(hours+lon/15-15)/24;
   const solar=Math.cos(hourly)*(.22+.78*Math.cos(lat*DEG));
   const temperature=normal.air+offset+seaShift*.67+oscillation+wave*(.7+1.6*smooth(15,45,absLat))
-    +solar*.65-localCold*8-pulse.drop-front*1.25;
+    +solar*.65-localCold*8-pulse.drop-jetFront*1.25;
   const shear = clamp(normal.shear + (env.shear - 7)
     + 5 * Math.sin(lon * .17 - lat * .12 + phase) + env.enso * Math.sin(lon * .08) + cold * 14 + event.shear * 18, 1, 45);
   // Regional trade/westerly boundaries move with the synoptic environment;
@@ -336,6 +338,7 @@ export class Simulation {
     this.inflowSamples = new Map();
     this.elevation = elevation; this.terrainSamples = new Map();
     this.completed = [];
+    this.ace = createAce();
     this.names = new StormNames(random(this.seed ^ 0x4e414d45));
   }
   add(kind, lon, lat, options = {}) {
@@ -373,6 +376,7 @@ export class Simulation {
     system.shearAngle=ambient.shearAngle;
     system.pressure = options.pressure ?? centralPressure(system, ambient.pressure);
     this.trackExtrema(system);
+    if (this.hours === 0) creditAce(this.ace,system,0);
     this.systems.push(system); return system;
   }
   trackExtrema(s) {
@@ -542,6 +546,7 @@ export class Simulation {
     for (let i = 0; i < steps; i++) this.step(hours / steps);
   }
   step(dt) {
+    const observation=beforeAce(this.ace,this.systems,this.hours,dt);
     this.hours += dt;
     if(this.env.events?.length && Math.floor(this.hours)!==Math.floor(this.hours-dt))
       dissipateEvents(this.env,this.hours,winterTerrain(this.elevation));
@@ -588,15 +593,8 @@ export class Simulation {
       const brown = clamp(s.landEnergy || 0, 0, 1) * shearSupport;
       const support = heat * moisture * shearSupport * coriolis * (1 - clamp(e.high * .5, 0, .8))
         * (1 - (.29+.16*deepWater)*(1-smooth(10,90,e.ohc))) * (1 - landFraction * (.92 - .5 * brown));
-      const convection = smooth(.08, .75, s.convection);
-      // Integrate a several-hour heat-engine response, not an instantaneous
-      // IR-to-wind lookup. A brief replacement cycle can retain a strong
-      // pressure gradient, but an inert deck cannot power a mature cyclone.
-      if(tropical && Number.isFinite(s.fieldHeating)){
-        const old=s.sustainedHeating??s.fieldHeating;
-        s.sustainedHeating=old+(s.fieldHeating-old)*(1-Math.exp(-dt/3));
-      }else s.sustainedHeating=null;
-      const dormant=Number.isFinite(s.sustainedHeating)?
+      const convection = convectiveWork(s,dt);
+      const dormant=Number.isFinite(s.fieldHeating)&&Number.isFinite(s.sustainedHeating)?
         smooth(24,58,s.wind)*(1-smooth(.17,.68,s.sustainedHeating))*(1-(s.transition||0)):0;
       const decoupled=Math.max(dormant,.68*wallVentilation(s,dt));
       const medTarget = med * convection * s.organization;
@@ -795,6 +793,7 @@ export class Simulation {
       if (reason !== '移出模拟纬度') this.finishSystem(s, reason);
       return false;
     });
+    if(observation)finishAce(this.ace,this.systems,observation);
     // A merger can be interrupted by dissipation or separation. Never keep
     // an orphaned vortex permanently locked to zero intensity.
     for (const s of this.systems) {
@@ -821,6 +820,9 @@ export class Simulation {
       if(Object.hasOwn(state,key)&&!['rng','names','identifiers','isLand','elevation','ocean'].includes(key))
         restored[key]=state[key];
     }
+    // Old tracks are thinned, with no cyclone type at synoptic hours.
+    // Start a clearly partial record rather than inventing older samples.
+    if(!state.ace)restored.ace=createAce(state.hours);
     // Never resurrect a pulse that already ended under the legacy clock.
     // Existing active pulses keep their source and accumulated model age.
     if(restored.env.events?.some(e=>'duration' in e)){

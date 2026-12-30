@@ -1,6 +1,6 @@
 import {corners,contract} from './uikit-g2.js';
 
-if(contract!=='uikit.web-g2/2')throw new Error('Incompatible UIKit geometry');
+if(contract!=='uikit.web-g2/3')throw new Error('Incompatible UIKit geometry');
 const root=document.documentElement.style;
 root.setProperty('--thumb-shape',corners.css(29,24,12));
 root.setProperty('--grab-shape',corners.css(36,5,2.5));
@@ -8,6 +8,7 @@ root.setProperty('--grab-shape',corners.css(36,5,2.5));
 // Only surfaces are measured. In particular, the map and animated cloud
 // canvases are not part of this list. New dialogs and plugin controls are.
 const surfaces=[
+  '#ranking-mode','#ace-filter',
   'button','.coffee-out','dialog','.surface','.map-state','.retry',
   '.home-actions','.home-notice','#home-options a','.plugin-icon',
   '#navigator','.side-contents','#watch output','.choice-row .badge','.observations',

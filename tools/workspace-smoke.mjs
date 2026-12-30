@@ -32,6 +32,26 @@ try{
   assert.equal(await p.locator('html').getAttribute('lang'),'zh-CN');
   await click('#pause');
   await shape('#navigator,#navigator .watch-row');
+  // Empty → first detection → crowded rail → dissipation. A tool already
+  // under the pointer must not move and the last cyclone must be reachable.
+  const rail=await p.evaluate(()=>{
+    const list=document.querySelector('#watch-list'),empty=document.querySelector('#watch-empty');
+    const original=[...list.children],row=original[0],bounds=()=>[...document.querySelectorAll('#navigator #products button, #navigator #find')]
+      .map(e=>[e.offsetLeft,e.offsetTop,e.offsetWidth,e.offsetHeight]);
+    const one=bounds();
+    list.replaceChildren();empty.hidden=false;const zero=bounds();
+    empty.hidden=true;
+    for(let i=0;i<18;i++)list.append(row.cloneNode(true));
+    list.lastChild.querySelector('strong').textContent='99W · A very long name even when the wind changes';
+    list.lastChild.querySelector('b').textContent='158';
+    list.lastChild.focus();
+    const many=bounds(),visible=list.lastChild.getBoundingClientRect().bottom<=list.getBoundingClientRect().bottom+1;
+    const fits=list.scrollWidth===list.clientWidth&&list.scrollTop>0;
+    list.replaceChildren(...original);return {one,zero,many,visible,fits};
+  });
+  assert.deepEqual(rail.zero,rail.one);
+  assert.deepEqual(rail.many,rail.one);
+  assert.ok(rail.visible&&rail.fits);
   assert.match(await p.innerText('.watch-row'),/9\dW[\s\S]*待定级/);
   await p.press('#divider','ArrowRight');
   const width=await p.getAttribute('#divider','aria-valuenow');

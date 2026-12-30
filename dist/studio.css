@@ -65,7 +65,7 @@
 .home-toolbar {right:max(var(--right),2vw)}
 #home .home-toolbar button,#home .home-actions,#launch-retry {
   color:#fff;background:linear-gradient(115deg,#ffffff14,#ffffff04),#18263d5c;
-  border:1px solid #ffffff45;box-shadow:inset 0 1px 0 #ffffff1c,0 5px 28px #01061c45;
+  border:var(--rim-width) solid var(--rim);box-shadow:0 5px 28px #01061c45;
   -webkit-backdrop-filter:blur(26px) saturate(155%);backdrop-filter:blur(26px) saturate(155%)
 }
 #home .home-toolbar button {
@@ -230,7 +230,7 @@
 }
 .photo-controls {position:absolute;inset:var(--top) var(--right) auto auto;display:flex;gap:10px;flex-direction:row-reverse}
 .photo-controls button {background:var(--panel);backdrop-filter:var(--frost);color:var(--label);display:grid;
-  place-items:center;width:44px;height:44px;padding:0;border:1px solid #ffffff40}
+  place-items:center;width:44px;height:44px;padding:0;border:var(--rim-width) solid var(--rim)}
 .photo-controls button.expanded path {d:path("m15 15 6 6M7 10h6")}
 .photo-controls svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .plate-grid canvas {max-height:calc(90dvh - 110px);object-fit:contain;background:#090d11}
@@ -286,9 +286,23 @@
 #studio.incline canvas {aspect-ratio:8/5;touch-action:none;cursor:grab;max-height:none;overscroll-behavior:none}
 #studio.incline canvas:active {cursor:grabbing}
 #studio .slant-expand {position:absolute;inset:auto 10px 10px auto;color:white;background:rgb(8 16 32 / 66%);font-size:13px;padding:0 16px}
+.slant-playback {width:100%;display:grid;grid-template-columns:44px auto minmax(0,1fr) auto auto;
+  gap:10px;align-items:center;padding-top:10px;font-variant-numeric:tabular-nums}
+.slant-playback output {white-space:nowrap;font-size:13px;color:var(--muted)}
+#studio #scan-play {display:grid;place-items:center;background:var(--action);color:white;width:44px;height:44px;padding:0;border-radius:50%}
+#scan-play svg {width:22px;height:22px;stroke:none;fill:currentColor}
+#scan-play[aria-pressed=true] path:first-child,#scan-play[aria-pressed=false] path:last-child {display:none}
+#studio .slant-playback .slant-expand,#studio #scan-rate {position:static;min-width:0;height:44px;
+  padding:0 10px;border:0;border-radius:16px;color:var(--label);font-size:14px;background:var(--well);font-weight:550}
+#studio #scan-rate {text-align:center;appearance:none;cursor:pointer;width:58px}
+#studio .slant-playback .range-slot {min-width:0}
+@media(max-width:910px) {
+  .slant-playback {grid-template-columns:44px minmax(0,1fr) auto auto;gap:0 8px}
+  .slant-playback output {grid-column:1/-1;grid-row:1;text-align:center}
+}
 #studio.slant-large {width:min(96vw,1600px)}
 #studio.slant-large .observing {grid-template-columns:1fr}
-#studio.slant-large .scan-stage {width:min(100%,calc((89dvh - 96px)*1.6));margin-inline:auto}
+#studio.slant-large .scan-stage {width:min(100%,calc((89dvh - 170px)*1.6));margin-inline:auto}
 #studio.slant-large .reading {display:none}
 .slant-tools,.slant-options {display:flex;gap:6px}
 #studio :is(.slant-tools,.slant-options) button {flex:1;padding:0 6px;border-radius:16px;background:var(--well);font-size:14px;color:var(--label)}

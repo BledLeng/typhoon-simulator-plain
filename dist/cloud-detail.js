@@ -1,3 +1,4 @@
+import {MAX_NESTS,prepareExposures} from './cloud-steps.js';
 import { MoistAtmosphere } from './cloud-field.js?v=cold-towers-52';
 import { clamp, radiusOfMaximumWind } from './simulation.js?v=eye-42';
 import { longitudeDelta } from './geography.js';
@@ -8,8 +9,8 @@ import {advanceOutflowTop,UpperCloud} from './upper-cloud.js';
 import {startNest} from './nest-job.js';
 
 const QUANTITIES = ['vapor', 'water', 'temperature', 'cold'];
-const AUXILIARY_QUANTITIES = ['displayPrevious', 'soilWater', 'soilHeat', 'convection', 'eyeWater', 'eyeVapor','outflowTop','anvilIce'];
-const BOUNDARY_QUANTITIES=[...QUANTITIES,'anvilIce'];
+const AUXILIARY_QUANTITIES = ['displayPrevious', 'soilWater', 'soilHeat', 'convection', 'eyeWater', 'eyeVapor','outflowTop','anvilIce','falling','landedRate','fallout'];
+const BOUNDARY_QUANTITIES=[...QUANTITIES,'anvilIce','falling'];
 const REGRID_QUANTITIES = [...QUANTITIES, ...AUXILIARY_QUANTITIES];
 const arrivalWeight = (patch, time) => {
   const t = clamp((time - (patch.createdAt ?? time)) / 3, 0, 1);
@@ -124,6 +125,7 @@ export class CloudDetails {
     };
     const from = mapping(source), coarse = mapping(parent);
     if (!boundaryOnly) {
+      patch.hasPrecipitation=source.hasPrecipitation;
       patch.displayPrevious ||= new Float32Array(patch.n);
       patch.eyeWater ||= new Float32Array(patch.n);
       patch.eyeVapor ||= new Float32Array(patch.n);
@@ -192,7 +194,20 @@ export class CloudDetails {
     // replace local condensate with a separately evolved viewport simulation.
     // A new weak low stays in the common cloud field. Do not immediately swap
     // a cloudy area for a separately resolving fine-grid disk on insertion.
-    const visible = systems.filter(s => (s.kind === 'disturbance' || s.kind === 'subtropical') && s.wind >= 17.5);
+    const visible = systems.filter(s => (s.kind === 'disturbance' || s.kind === 'subtropical') &&
+      (s.wind>=17.5 || (s.wind>9 && s.columnHeating>.27 && s.organization>.32)));
+    const budget=parent.width>=160*MAX_NESTS?MAX_NESTS:3;
+    // Share only if the other wall fits inside the resolved footprint.
+    // A fixed 13° exclusion could suppress an independent cyclone over
+    // 1,000 km away from a mesh with a half-span of only 280 km.
+    const covers=(host,other)=>{
+      const patch=this.patches.get(host.id);
+      const bounds=patch?.bounds??this.placement(null,host).bounds;
+      const km=111*Math.cos(host.lat*Math.PI/180);
+      const reach=Math.min((bounds.east-bounds.west)*km,(bounds.north-bounds.south)*111)/2;
+      const separation=Math.hypot((other.lat-host.lat)*111,longitudeDelta(other.lon,host.lon)*km);
+      return separation+1.35*radiusOfMaximumWind(other)<.75*reach;
+    };
     // Display thresholds never delete atmospheric water. Existing meshes also
     // evolve remnants and transitioned cyclones, using exactly the same solver.
     for (const [id, patch] of this.patches) {
@@ -204,7 +219,7 @@ export class CloudDetails {
         visible.push(host || { id, lon: patch.centerLon, lat: patch.centerLat, radius: patch.hostRadius });
       }
     }
-    // The first three storms used to own the fine meshes indefinitely, even
+    // The first storms used to own the fine meshes indefinitely, even
     // after weakening. Later intense storms then remained a few coarse cells
     // wide (a round blob). Allocate by physical core demand, never the camera
     // or manual selection; a persistence margin prevents equal storms churning.
@@ -212,9 +227,8 @@ export class CloudDetails {
     visible.sort((a,b)=>score(b)-score(a)||a.id-b.id);
     const preferred=[];
     for(const s of visible) {
-      if(preferred.length>=3)break;
-      if(!preferred.some(other=>Math.abs(other.lat-s.lat)<13
-        && Math.abs(longitudeDelta(other.lon,s.lon))*Math.cos(s.lat*Math.PI/180)<13))preferred.push(s);
+      if(preferred.length>=budget)break;
+      if(!preferred.some(other=>covers(other,s)))preferred.push(s);
     }
     const retiring=[];
     for(const [id,patch] of this.patches) {
@@ -237,10 +251,10 @@ export class CloudDetails {
     const separate=(a,b)=>Math.abs(longitudeDelta(a.cx,b.cx))>a.rx+b.rx+2*parent.dx*180/Math.PI
       || a.south+2*parent.dy<b.north || b.south+2*parent.dy<a.north;
     for (const storm of ordered) {
-      if (chosen.length >= 3) break;
+      if (chosen.length >= budget) break;
       // One patch evolves all vortices in its domain; avoid stacked duplicate
       // clouds and overlapping mesh windows for close interacting systems.
-      if (chosen.some(s => Math.abs(s.lat - storm.lat) < 13 && Math.abs(longitudeDelta(s.lon, storm.lon)) * Math.cos(storm.lat * Math.PI / 180) < 13)) continue;
+      if (chosen.some(s=>covers(s,storm)))continue;
       chosen.push(storm);
       active.add(storm.id);
       let patch = this.patches.get(storm.id);
@@ -272,6 +286,7 @@ export class CloudDetails {
       // keeps each parcel in world coordinates instead of dragging a square.
       patch.viewLon = storm.lon; patch.viewLat = storm.lat;
       const elapsed=parent.time-patch.time;
+      prepareExposures(patch,this.exposeSteps,elapsed);
       this.preparePatch(patch,env,systems);
       const solve=()=>{
         if(elapsed<=0)return;
@@ -280,7 +295,7 @@ export class CloudDetails {
       };
       let wait;
       if(team && elapsed>0 && elapsed<=.5 && parent.time-patch.envTime<=(env.events?.some(e=>parent.time>=e.start)?1:3) &&
-          pending.length<team.lanes-1 && chosen.length<Math.min(3,ordered.length)){
+          pending.length<team.lanes-1 && chosen.length<Math.min(budget,ordered.length)){
         try{wait=startNest(team,pending.length,patch,systems,elapsed)}
         catch{delete patch.mailbox}
       }

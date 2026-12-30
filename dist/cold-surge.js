@@ -1,4 +1,5 @@
 import {monthlyClimate} from './basin-climate.js';
+import {LIQUIDUS} from './sea-ice.js';
 
 // Reconstruct outbreaks from seed and simulated time, not render ticks or the
 // storm RNG. The main thread and the solver share the same half-degree DEM.
@@ -77,18 +78,31 @@ function unchanged(prev,env,slot){
 const threshold=.02, minLoss=.013;
 const longestTransit=111.2*(rows-1)/24;
 const slotsBack=Math.ceil((Math.log(50/threshold)/minLoss+longestTransit+24)/slotHours);
-function exchange(e,env,lon,lat,day){
+function exchange(e,env,heights,lon,lat,day,rates,transit,i){
   const normal=monthlyClimate(lon,lat,day);
   const tropics=ramp((43-Math.abs(lat))/25);
   const shift=((env.seaTemperature??29)-29)*tropics;
   const air=normal.air+(env.airOffset??0)+.67*shift;
-  const open=normal.sst==null?0:1-normal.ice;
+  // Near a coast the SST grid can borrow a value from the nearest ocean
+  // cell. That does not turn an inland route into an open-water route.
+  const coast=heights ? (heights[i]>0?0:1) : 1-ramp(normal.referenceHeight/60);
+  const open=coast*normal.waterFraction*(1-normal.ice);
   const sea=(normal.sst??air)+.42*(env.airOffset??0)+shift;
   const contrast=Math.max(0,sea-air+e.drop*.65);
   const insolation=ramp((air+22)/44);
-  const coupling=(.005+.016*insolation)*(1-open)+open*(.019+.0013*contrast);
+  // The bulk transfer coefficient saturates. Multiplying the full
+  // source contrast by the remaining deficit would count it twice.
+  const coupling=(.005+.016*insolation)*(1-open)+open*(.019+.021*contrast/(12+contrast));
   const mixing=.003+.00033*Math.max(0,(env.shear??7)+normal.shear-7)+.03/(2+e.width);
-  return minLoss+(mixing+coupling)*Math.sqrt(1100/e.depth);
+  const inverseDepth=Math.sqrt(1100/e.depth);
+  rates[i]=minLoss+(mixing+coupling)*inverseDepth;
+  // A stable reservoir can keep feeding the front over cold ground.
+  // As the boundary layer warms, turbulent entrainment takes over.
+  // This is a rate (per hour), distinct from decay after passage.
+  const exposed=open*ramp((sea-LIQUIDUS)/27)+(1-open)*ramp((air+14)/22);
+  const ventilation=Math.sqrt(e.drop/16);
+  transit[i]=.0045+inverseDepth*(.085*(mixing+coupling)
+    +exposed*(coupling+.65*mixing)*ventilation);
 }
 const distanceToEdge=(e,j)=>Math.max(0,j-(e.manual?e.width*.38:0));
 const travel=(e,j,cost)=>111.2*distanceToEdge(e,j)/e.speed+cost*2.1;
@@ -103,38 +117,50 @@ function route(event,terrain,env) {
   const costs=new Float32Array(rows*stride);
   const rates=new Float32Array(costs.length),loss=new Float32Array(costs.length);
   const {lon,lat,sign,drift,depth,pitch=1}=event;
+  const transit=new Float32Array(costs.length);
+  const thinning=new Float32Array(stride);
+  const heights=terrain.length?new Int16Array(costs.length):null;
   // Integrate heat uptake down the selected route, including time spent
-  // stalled on the upslope. Interpolate the coarse climate grid along rows.
+  // stalled on the upslope. Sample each route column to preserve coasts.
   for(let y=0;y<rows;y++){
     const row=y*stride, latitude=lat-sign*y;
     const day=(env.seasonDay??240)+(event.start+travel(event,y,0))/24;
-    for(let x=0;x<stride;x+=4){
-      const i=row+x;
-      rates[i]=exchange(event,env,lon+(x-40)*pitch,latitude,day);
-      if(x)for(let k=1;k<4;k++)rates[i-k]=rates[i]+k*.25*(rates[i-4]-rates[i]);
+    for(let x=0;x<stride;x++){
+      const i=row+x, longitude=lon+(x-40)*pitch;
+      if(heights)heights[i]=heightAt(terrain,longitude,latitude);
+      exchange(event,env,heights,longitude,latitude,day,rates,transit,i);
     }
   }
   for(let y=1;y<rows;y++){
     const row=y*stride, north=row-stride, latitude=lat-sign*y;
+    // Effective inverse depth: spreading and erosion increase exposure,
+    // with a residual mixed layer to keep nearly spent paths well behaved.
+    for(let x=0;x<stride;x++)
+      thinning[x]=1+3*(1-1/(1+.015*(y-1)+.5*loss[north+x]));
     for(let x=0;x<stride;x++){
       const longitude=lon+(x-40)*pitch;
-      const h=heightAt(terrain,longitude,latitude);
+      const h=heights?.[row+x]??0;
       let best=Infinity,source=north+x;
       for(let step=-1;step<=1;step++){
         if(x-step<0||x-step>=stride)continue;
-        const from=heightAt(terrain,longitude-step*pitch,latitude+sign);
+        const from=heights?.[north+x-step]??0;
         const crest=Math.max(h,heightAt(terrain,longitude-.5*step*pitch,latitude+.5*sign));
-        const obstacle=Math.max(0,crest-from-100)/depth;
+        // Spreading and entrainment thin the moving pool. The same
+        // ridge is harder to cross late in its journey than at release.
+        const layer=depth/thinning[x-step];
+        const obstacle=Math.max(0,crest-from-100)/layer;
         const turn=step*pitch-drift;
         const cost=costs[north+x-step]+.22*turn*turn+1.9*obstacle*obstacle
           +.14*Math.max(0,h/depth-1);
         if(cost<best){best=cost;source=north+x-step}
       }
       costs[row+x]=best;
-      const hTrip=travel(event,y,best)-travel(event,y-1,costs[source]);
-      // The cold tongue is replenished while advancing, but open seas
-      // erode it faster than frozen ground or pack ice.
-      loss[row+x]=loss[source]+hTrip*(.0045+.115*((rates[source]+rates[row+x])*.5-minLoss));
+      // Initial radius advances the arrival time, not the thermal
+      // origin. Even the leading edge has mixed along the whole path.
+      const hTrip=111.2/event.speed+(best-costs[source])*2.1;
+      const exposure=Math.sqrt(thinning[source-north]);
+      loss[row+x]=loss[source]+hTrip*.5*(transit[source]+transit[row+x])*exposure;
+      rates[row+x]=minLoss+(rates[row+x]-minLoss)*exposure;
     }
   }
   return {costs,loss,rates};

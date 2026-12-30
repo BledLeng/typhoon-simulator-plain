@@ -1,4 +1,4 @@
-import {maxRate,precipRamp,samplePrecipitation} from './precipitation.js';
+import {maxRate,rateUnits,precipRamp,samplePrecipitation} from './precipitation.js';
 
 // A single final pass on the existing cloud canvas. No GPU readback, no
 // per-storm bitmap, no setup or rain textures until this layer is selected.
@@ -19,24 +19,29 @@ function setup(gl){
     }`);
   stage(gl.FRAGMENT_SHADER,`precision highp float;
     in vec2 uv;out vec4 color;
-    uniform sampler2D clouds,detail,ramp,world,core0,core1,core2;
+    uniform highp sampler2D clouds,detail,ramp,world,core0,core1,core2;
     uniform vec4 box[3];
     uniform vec3 weight;
-    void refine(inout vec2 a,sampler2D tex,vec4 b,float strength){
+    vec2 flux(highp sampler2D tex,vec2 coord){
+      vec4 z=texture(tex,coord);
+      return (z.rb*256.+z.ga)*(255./${rateUnits}.);
+    }
+    void refine(inout vec2 a,highp sampler2D tex,vec4 b,float strength){
       if(strength<=0.)return;
       vec2 p=uv-b.xy;
       p.x-=round(p.x);p/=b.zw;
       float r2=dot(p,p);
-      if(r2<.25)a=mix(a,texture(tex,p+.5).rg,strength*(1.-smoothstep(.09,.25,r2)));
+      if(r2<.25)a=mix(a,flux(tex,p+.5),strength*(1.-smoothstep(.09,.25,r2)));
     }
     void main(){
       vec2 n=vec2(textureSize(world,0)),p=uv*n,f=fract(p);
       vec2 w=.5*f*f,lo=(floor(p)+.5-.5*(1.-f)*(1.-f)/(1.-w))/n,hi=(floor(p)+1.5)/n;
-      vec2 a=mix(mix(texture(world,lo).rg,texture(world,vec2(hi.x,lo.y)).rg,w.x),
-                 mix(texture(world,vec2(lo.x,hi.y)).rg,texture(world,hi).rg,w.x),w.y);
+      vec2 a=mix(mix(flux(world,lo),flux(world,vec2(hi.x,lo.y)),w.x),
+                 mix(flux(world,vec2(lo.x,hi.y)),flux(world,hi),w.x),w.y);
       refine(a,core0,box[0],weight.x);
       refine(a,core1,box[1],weight.y);
       refine(a,core2,box[2],weight.z);
+      a=vec2(sqrt(clamp(a.r/${maxRate}.,0.,1.)),a.g/max(.00001,a.r));
       float x=(a.r*255.+.5)/256.;
       vec4 rain=mix(texture(ramp,vec2(x,.25)),texture(ramp,vec2(x,.75)),a.g);
       vec2 extra=texture(detail,uv).rg;
@@ -79,10 +84,10 @@ export function precipitationImage(observer,map){
     const {width,height,bytes}=grid;
     observer.texture(i,state.textures[i]);
     if(!state.dims[i]){
-      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RG8,width,height);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height);
       state.dims[i]=true;
     }
-    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RG,gl.UNSIGNED_BYTE,bytes);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
   }
   upload(3,map);
   const boxes=new Float32Array(12),weights=new Float32Array(3);
@@ -101,7 +106,7 @@ export function precipitationPixels(view,map){
   const pixels=new Uint8ClampedArray(width*height*4),sample=[0,0];
   for(let y=0,i=0;y<height;y++)for(let x=0;x<width;x++,i++){
     samplePrecipitation(map,(x+.5)/width,(y+.5)/height,sample);
-    const k=Math.round(255*Math.sqrt(sample[0]/maxRate))*4,snow=sample[1];
+    const k=Math.round(255*Math.sqrt(Math.min(1,sample[0]/maxRate)))*4,snow=sample[1];
     const a=(lut[k+3]*(1-snow)+lut[k+1027]*snow)/255;
     const cloud=water[i]+.5*(eyeWater?.[i]||0);
     const veil=.74*(1-Math.exp(-3.4*cloud))*(1-a);

@@ -16,7 +16,7 @@
   border-radius:var(--corner);width:min(430px,calc(100vw - var(--left) - var(--right)));
   max-width:none;max-height:calc(100dvh - var(--top) - var(--bottom) - var(--inset-ime,0px));
   background:var(--sheet);color:var(--label);
-  box-shadow:inset 0 1px #fff9,0 18px 72px #0003;
+  box-shadow:0 18px 72px #0003;
 }
 .task-sheet[open] {display:flex;flex-direction:column}
 .task-sheet::backdrop {background:rgb(7 16 36 / .25)}
@@ -50,7 +50,7 @@
 #prefs-about {color:var(--muted);font-size:13px;display:block;text-align:center;text-decoration:none;
   padding:17px 0 5px}
 .choice-row .badge {display:grid;place-items:center;width:30px;height:30px;color:white;
-  border-radius:8px;background:#0878f6;box-shadow:inset 0 1px 1px #fff3}
+  border-radius:8px;background:#0878f6}
 .choice-row .badge svg {width:20px;height:20px;stroke-width:1.85}
 .choice-row .indigo {background:#5856d6}
 .choice-row .orange {background:#f38318}
@@ -108,15 +108,23 @@
   position:absolute;z-index:3;display:flex;align-items:stretch;flex-direction:column;
   padding:0;background:linear-gradient(140deg,#ffffff38,transparent),var(--panel);
   -webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost);
-  border:1px solid var(--rim);box-shadow:0 3px 24px #06102917,inset 0 1px #fff7;
+  border:var(--rim-width) solid var(--rim);box-shadow:0 3px 24px #06102917;
   color:var(--label);border-radius:var(--corner)
 }
 #navigator {width:var(--rail-width);inset:var(--top) auto var(--bottom) var(--left)}
 #navigator header {padding:9px 12px 3px;flex:none}
 #navigator header>div {display:flex;gap:5px;align-items:center}
 #navigator h2 {flex:1;font-size:20px}
+/* Keep the product buttons anchored when the first disturbance is detected,
+   a name is issued, or a busy season ends. Short windows can still reach all rows. */
 #navigator .side-contents {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+  display:grid;grid-template-rows:minmax(103px,1fr) auto;grid-template-columns:minmax(0,1fr);
   scrollbar-width:thin;padding:0 10px 12px;border-radius:0 0 var(--corner) var(--corner)}
+#navigator #watch {display:grid;grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+#navigator :is(#watch-list,#watch-empty) {grid-area:2/1}
+#navigator #watch-list {overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable;overflow-anchor:none}
+#navigator .watch-row .reading {min-width:6ch;font-variant-numeric:tabular-nums}
+#watch output {min-width:3ch;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
 #navigator button {color:var(--label)}
 #navigator :is(#open-home,#find,#products,#open-settings){
   position:static;inset:auto;translate:none;transform:none;

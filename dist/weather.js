@@ -1,5 +1,6 @@
 import {bindMarkup, language, say, t, stormText, eventText} from './i18n.js';
 import {prefs} from './preferences.js';
+import {bindRanking} from './ace-view.js';
 import {modelCalendar} from './calendar.js';
 import {winterColor} from './snow.js';
 import {scales,renderScale} from './weather-scales.js';
@@ -18,7 +19,7 @@ import { trackLabel } from './storm-identifiers.js';
 import {SimulationClock,TICKS_PER_HOUR} from './cloud-clock.js';
 import { isInfrared, scaleRGBA } from './satellite-scales.js?v=ott-magenta-48';
 import { OTT_CHART, ottChartPixels } from './ott-chart.js';
-import {precipColor,maxRate,samplePrecipitation} from './precipitation.js';
+import {precipColor,maxRate,samplePrecipitation,rateText} from './precipitation.js';
 
 // Reuse the toolbar glyphs for the same products so the compact menu
 // and the desktop selector never teach different symbols for one layer.
@@ -136,6 +137,7 @@ export class WeatherSandbox {
     const note=this.ranking.querySelector('.ranking-note');
     note.id='ranking-note';
     this.showCriteria=headingActions(document.getElementById('ranking-title'),note);
+    this.updateRanking=bindRanking(this.ranking,()=>this.renderRankings(true));
     this.ranking.addEventListener('close', () => {
       document.querySelector('#ranking-toggle').setAttribute('aria-expanded','false');
     });
@@ -198,7 +200,7 @@ export class WeatherSandbox {
   }
   refreshLanguage() {
     this.atlas.localize();
-    this.rankingCount = -1;
+    if(this.ranking.open)this.renderRankings(true);
     document.querySelector('#pause').setAttribute('aria-label', t(this.paused ? '继续模拟' : '暂停模拟'));
     document.querySelector('#actual-rate').textContent = this.paused ? t('已暂停') : say('实际 ','Actual ')+this.clock.actualRate.toFixed(1)+'h/s';
     document.querySelector('#notification').hidden = true;
@@ -350,14 +352,13 @@ export class WeatherSandbox {
   }
   showRanking() {
     this.menu.close(); this.layerMenu.close(); this.showPanel(false); this.editor.show(false);
-    this.showCriteria(false);this.renderRankings(); this.ranking.showModal();
+    this.showCriteria(false);this.renderRankings(true); this.ranking.showModal();
     document.querySelector('#ranking-toggle').setAttribute('aria-expanded', 'true');
     document.querySelector('#ranking-close').focus({ preventScroll:true });
   }
-  renderRankings() {
+  renderRankings(force=false) {
+    if(!this.updateRanking(this.sim,force))return;
     const rows = document.querySelector('#ranking-rows');
-    if (this.rankingCount === this.sim.completed.length) return;
-    this.rankingCount = this.sim.completed.length;
     const records = this.sim.rankings;
     rows.replaceChildren();
     if (!records.length) {
@@ -374,6 +375,8 @@ export class WeatherSandbox {
       name.textContent = [t(trackLabel(record)), record.stormName,
         issued?say('最高定级：','Highest issued: ')+t(issued.grade):t(record.name)].filter(Boolean).join(' · ');
       detail.textContent = `${say("持续 ","Duration: ")}${(record.endHour - record.startHour).toFixed(1)} ${say("小时","h")} · ${t(record.reason)}`;
+      const credit=this.sim.ace.records.get(record.id);
+      if(credit)detail.textContent+=' · ACE '+credit.total.toFixed(2);
       title.append(name, detail);
       const result = document.createElement('div'); result.className = 'ranking-result';
       const wind = document.createElement('strong'), pressure = document.createElement('small');
@@ -601,7 +604,9 @@ export class WeatherSandbox {
     this.metrics[0].parentElement.title=actual+' m/s · '+say('1 分钟平均','1 min mean');
     summary.hidden=false;
     const phase=selected.absorbedBy?say('正在被吞并','Merging'):selected.fuji>.1?say('双涡作用','Binary interaction'):'';
-    put(summary,[formatCoordinate(point.lon,point.lat),actual+' m/s '+say('（1 分钟）','(1 min)'),phase].filter(Boolean).join(' · '));
+    const credit=this.sim.ace.records.get(selected.id);
+    const energy=credit?(this.sim.ace.since?say('续算 ACE ','Partial ACE '):'ACE ')+credit.total.toFixed(2):'';
+    put(summary,[formatCoordinate(point.lon,point.lat),actual+' m/s '+say('（1 分钟）','(1 min)'),energy,phase].filter(Boolean).join(' · '));
     put(document.querySelector('#circulation-value'),Math.round(circulationRadius(selected))+' km');
     if(document.querySelector('#storm-details').hidden){this.clouds.probe=null;return}
     document.querySelector('#release-storm').hidden = this.sim.selectedId === null;
@@ -623,7 +628,7 @@ export class WeatherSandbox {
     if(this.clouds.layer==='precipitation'){
       const rain=this.clouds.rain;
       const p=project(point.lon,point.lat);
-      this.rainRow[1].textContent=rain?samplePrecipitation(rain,.5+p.x/(2*Math.PI),(p.y-rain.top)/rain.span)[0].toFixed(1)+' mm/h':'—';
+      this.rainRow[1].textContent=rain?rateText(samplePrecipitation(rain,.5+p.x/(2*Math.PI),(p.y-rain.top)/rain.span)[0])+' mm/h':'—';
     }
     if (grid && Math.hypot(grid.lon - point.lon, grid.lat - point.lat) < 1) Object.assign(e, {
       sst: grid.sst, humidity: grid.humidity, shear: grid.shear, pressure: grid.pressure, ohc: grid.ohc,

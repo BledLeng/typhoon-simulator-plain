@@ -50,7 +50,7 @@ for(const periodic of [true,false])test(`compiled moist physics matches JS, peri
   a.advance(0,env,systems);b.advance(0,env,systems);
   a.seaCooling.fill(1);b.seaCooling.fill(1);
   for(let n=0;n<16;n++){a.advance(.5,env,systems);b.advance(.5,env,systems);}
-  for(const key of ['water','vapor','temperature','cold','convection','soilWater','soilHeat']) {
+  for(const key of ['water','vapor','temperature','cold','convection','soilWater','soilHeat','falling','landedRate','fallout']) {
     let error=0;for(let i=0;i<a.n;i++)error=Math.max(error,Math.abs(a[key][i]-b[key][i]));
     assert.ok(error<2e-5,`${key}: ${error}`);
   }
@@ -64,9 +64,9 @@ test('compiled state remains finite through fine-mesh movement, regridding and r
     storm.lon+=.12;field.advance(.5,env,[storm]);details.update([storm],env);
     for(const mesh of [field,...details.patches.values()]) {
       assert.ok(mesh.kernel);
-      for(const key of ['water','vapor','temperature','convection'])assert.ok(mesh[key].every(Number.isFinite),key);
+      for(const key of ['water','vapor','temperature','convection','falling','landedRate','fallout'])assert.ok(mesh[key].every(Number.isFinite),key);
       for(const scratch of mesh.regridBuffers??[]){
-        for(const key of ['convection','soilHeat','soilWater','eyeVapor','eyeWater','anvilIce','outflowTop']){
+        for(const key of ['convection','soilHeat','soilWater','eyeVapor','eyeWater','anvilIce','outflowTop','falling','landedRate','fallout']){
           const view=mesh[key];
           assert.ok(view.buffer!==scratch.buffer||view.byteOffset!==scratch.byteOffset,
             'moving nest may not overwrite donor '+key);

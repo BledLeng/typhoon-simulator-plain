@@ -111,12 +111,13 @@ test('a fast enough worker can advance 24 simulated hours per real second withou
     assert.ok(Math.abs(hours-rate*10)<1e-6,`${rate}h/s advanced ${hours}h`);
   }
 });
-test('normal playback divides both 60/120 Hz display clocks evenly',()=>{
-  for(const hz of [60,120]){
+test('normal playback draws once per display frame until the exposure completes',()=>{
+  for(const hz of [60,90,120]){
     let count=0;
     const p={current:{image:{},patches:[]},previous:{image:{},patches:[]},output:{},patchOutputs:new Map(),
       duration:1000,started:0,lastPaint:-Infinity,active:true,serial:0,mix:()=>count++};
     for(let frame=0;frame<=hz;frame++)if(CloudPresentation.prototype.paint.call(p,frame*1000/hz))count++;
-    assert.equal(count,31,`${hz}Hz display: ${count} cloud frames`);
+    assert.equal(count,hz+1,`${hz}Hz display: ${count} cloud frames`);
+    assert.equal(CloudPresentation.prototype.paint.call(p,1001),false);
   }
 });

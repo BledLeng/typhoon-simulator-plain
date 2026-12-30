@@ -1,7 +1,9 @@
+import {MAX_NESTS} from './cloud-steps.js';
 import {enhancementTexture} from './satellite-scales.js?v=ott-magenta-48';
 import {cloudThermodynamicsGLSL} from './cloud-thermodynamics.js?v=cold-towers-52';
 import {parcelGLSL,uploadParcels} from './cloud-parcels.js';
 import {innerGLSL,InnerAtlas} from './inner-columns.js';
+import {motionGLSL,ExposureAtlas} from './cloud-motion.js';
 
 // A live world and a cropped .tmod observation carry the same split 16-bit
 // brightness temperatures. Reconstruct the scalar FIRST. Blending the final
@@ -22,15 +24,16 @@ uniform sampler2D small0,small1;
 uniform sampler2D grain;
 uniform vec4 scene0,scene1;
 uniform float hour;
-uniform vec2 rotation[6];
-uniform vec4 grid[6],profile[6],air[6];
-uniform vec2 motion[6];
+uniform vec2 rotation[${2*MAX_NESTS}];
+uniform vec4 grid[${2*MAX_NESTS}],profile[${2*MAX_NESTS}],air[${2*MAX_NESTS}];
+uniform vec2 motion[${2*MAX_NESTS}];
 uniform float periodic;
 uniform vec4 src0,src1;
 uniform float phase;
 ${cloudThermodynamicsGLSL}
 ${parcelGLSL}
 ${innerGLSL}
+${motionGLSL}
 float level(vec2 bytes){return dot(bytes,vec2(256.,1.)/257.);}
 // Shape-preserving Hermite: zero slope across extrema, bounded harmonic
 // slopes elsewhere. No colder or warmer than the two bracketing readings.
@@ -65,10 +68,10 @@ vec4 column(sampler2D tex,vec2 ij){
   return mix(mix(texture(tex,lo),texture(tex,vec2(hi.x,lo.y)),n.x),
              mix(texture(tex,vec2(lo.x,hi.y)),texture(tex,hi),n.x),n.y);
 }
-// Each RGBA texel in the last 48 rows holds four adjacent ice samples.
+// Each RGBA texel in the last 16 rows per mesh holds four adjacent ice samples.
 // These are square-root encoded like the visible columns, not temperatures.
 float frozenAt(sampler2D field,ivec2 pos,int n){
-  return texelFetch(field,ivec2(pos.x/4+16*(pos.y%4),192+16*n+pos.y/4),0)[pos.x%4];
+  return texelFetch(field,ivec2(pos.x/4+16*(pos.y%4),64*NESTS+16*n+pos.y/4),0)[pos.x%4];
 }
 float iceMass(sampler2D field,vec2 ij,int n){
   ivec2 p=ivec2(ij-.5);
@@ -87,7 +90,7 @@ float reconstruct(sampler2D s,sampler2D fine,vec4 box,int offset,vec2 shift){
   if(periodic>.5&&phase>0.&&phase<1.){
     vec2 displacement=vec2(0.);
     float best=0.;
-    for(int n=0;n<3;n++){
+    for(int n=0;n<NESTS;n++){
       int j=n+offset;
       if(profile[j].w<=0.)continue;
       vec2 d=xy-grid[j].xy-motion[j];
@@ -99,17 +102,30 @@ float reconstruct(sampler2D s,sampler2D fine,vec4 box,int offset,vec2 shift){
     xy-=displacement;
   }
   float coarse=base(s,xy);
-  for(int n=0;n<3;n++){
+  for(int n=0;n<NESTS;n++){
     int j=n+offset;
     vec4 g=grid[j],p=profile[j],a=air[j];
     if(p.w<=0.)continue;
     vec2 delta=xy-g.xy;
     delta.x-=width*round(delta.x/width)*periodic;
-    vec2 d=delta*g.zw,ij=p.xy+d;
-    float edge=max(abs(ij.x-32.),abs(ij.y-32.));
+    vec2 d=delta*g.zw;
     float q=length(d)*p.z;
-    if(edge>=29.||q>5.75)continue;
+    if(q>5.75)continue;
+    vec2 relative=d*p.z*rotation[j].y;
+    if(periodic>.5&&phase>0.&&phase<1.){
+      float spin=rotation[j].x/max(1.,rotation[j].y);
+      float omega=columnSpin(spin,q);
+      // Limit the departure tangent where each scan becomes authoritative.
+      // The resolved optical envelope is not a rigid tracer. Keep the true
+      // sample times, parcel rotation and translation on the linear clock.
+      float swept=mix(phase,smoothstep(0.,1.,phase),.5);
+      d=turn(.5*(swept-(j<NESTS?0.:1.))*omega)*d;
+    }
+    vec2 ij=p.xy+d;
+    float edge=max(abs(ij.x-32.),abs(ij.y-32.));
+    if(edge>=29.)continue;
     vec4 measured=column(fine,ij+vec2(0.,64.*float(n)));
+    measured.rb=movingColumn(j,relative,q,measured.rb);
     float weight=resolveInner(j,q);
     if(weight>0.)measured.rgb=mix(measured.rgb,innerSample(j,d*p.z),weight);
     float water=pow(measured.r*255./79.,2.),low=pow(measured.g*255./450.,2.);
@@ -136,7 +152,7 @@ float reconstruct(sampler2D s,sampler2D fine,vec4 box,int offset,vec2 shift){
 }
 vec3 circulation(vec4 box,int offset,float width){
   vec3 flow=vec3(0.);
-  for(int n=0;n<3;n++){
+  for(int n=0;n<NESTS;n++){
     int j=n+offset;
     vec2 vel=rotation[j];
     if(profile[j].w<=0.||vel.y<=0.)continue;
@@ -160,7 +176,7 @@ void main(){
   float core=0.;
   if(resolved>.001){
     vec3 orbit=mix(circulation(src0,0,float(textureSize(previous,0).x)),
-                   circulation(src1,3,float(textureSize(current,0).x)),phase);
+                   circulation(src1,NESTS,float(textureSize(current,0).x)),phase);
     float attached=smoothstep(.004,.063,abs(orbit.z));
     core=smoothstep(.055,.8,abs(orbit.z));
     vec4 ambient=parcelsAt(pos*6371.,vec2(0.),0.,hour);
@@ -171,9 +187,9 @@ void main(){
   }
   float x;
   if(phase<=0.)x=reconstruct(previous,small0,src0,0,shift);
-  else if(phase>=1.)x=reconstruct(current,small1,src1,3,shift);
+  else if(phase>=1.)x=reconstruct(current,small1,src1,NESTS,shift);
   else{
-    float a=radiance(reconstruct(previous,small0,src0,0,shift)),b=radiance(reconstruct(current,small1,src1,3,shift));
+    float a=radiance(reconstruct(previous,small0,src0,0,shift)),b=radiance(reconstruct(current,small1,src1,NESTS,shift));
     x=brightness(mix(a,b,phase));
   }
   // Cloud-top heterogeneity is smallest under the cold point, larger
@@ -207,18 +223,18 @@ export class ThermalView{
     g.useProgram(p);
     this.u={};
     for(const key of ['src0','src1','phase','scene0','scene1','hour','rotation'])this.u[key]=g.getUniformLocation(p,key);
-    this.rotation=new Float32Array(12);
+    this.rotation=new Float32Array(4*MAX_NESTS);
     this.sources=[];
-    if(world){this.motion=new Float32Array(12);this.u.motion=g.getUniformLocation(p,'motion')}
+    if(world){this.motion=new Float32Array(4*MAX_NESTS);this.u.motion=g.getUniformLocation(p,'motion')}
     g.uniform1f(g.getUniformLocation(p,'periodic'),Number(world));
     for(const key of ['grid','profile','air']){
-      this.u[key]=g.getUniformLocation(p,key);this[key]=new Float32Array(24);
+      this.u[key]=g.getUniformLocation(p,key);this[key]=new Float32Array(8*MAX_NESTS);
     }
     this.textures=['previous','current','lut','small0','small1'].map((key,i)=>{
       const tex=g.createTexture();
       g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,tex);
       g.uniform1i(g.getUniformLocation(p,key),i);
-      if(i>=3)g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,64,240);
+      if(i>=3)g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,64,80*MAX_NESTS);
       g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,world&&i<2?g.REPEAT:g.CLAMP_TO_EDGE);
       g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
       for(const k of [g.TEXTURE_MIN_FILTER,g.TEXTURE_MAG_FILTER])g.texParameteri(g.TEXTURE_2D,k,g.LINEAR);
@@ -226,6 +242,7 @@ export class ThermalView{
     });
     this.parcels=g.createTexture();
     this.inner=new InnerAtlas(g,p,6);
+    this.steps=new ExposureAtlas(g,p);
     g.uniform1i(g.getUniformLocation(p,'grain'),5);
     g.pixelStorei(g.UNPACK_ALIGNMENT,1);g.disable(g.DITHER);
   }
@@ -242,11 +259,11 @@ export class ThermalView{
       }
       g.texImage2D(g.TEXTURE_2D,0,g.RG8,source.width,source.height,0,g.RG,g.UNSIGNED_BYTE,data);
     }else g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,source);
-    const start=12*slot;
-    this.profile.fill(0,start,start+12);
-    this.rotation.fill(0,start/2,start/2+6);
+    const start=4*MAX_NESTS*slot;
+    this.profile.fill(0,start,start+4*MAX_NESTS);
+    this.rotation.fill(0,start/2,start/2+2*MAX_NESTS);
     g.activeTexture(g.TEXTURE3+slot);
-    for(let i=0;i<Math.min(3,profiles?.length||0);i++){
+    for(let i=0;i<Math.min(MAX_NESTS,profiles?.length||0);i++){
       const p=profiles[i],j=start+i*4;
       if(p.data?.length!==64*64*4||!Number.isFinite(p.sea))continue;
       // A cloud-filled eye still has resolved, often very cold, columns.
@@ -257,25 +274,26 @@ export class ThermalView{
       this.air.set([p.trop,p.sea,p.iceDepth||0,+ice],j);
       this.rotation.set([p.wind||0,p.rm||0],j/2);
       g.texSubImage2D(g.TEXTURE_2D,0,0,i*64,64,64,g.RGBA,g.UNSIGNED_BYTE,p.data);
-      if(ice)g.texSubImage2D(g.TEXTURE_2D,0,0,192+16*i,64,16,g.RGBA,g.UNSIGNED_BYTE,p.ice);
+      if(ice)g.texSubImage2D(g.TEXTURE_2D,0,0,64*MAX_NESTS+16*i,64,16,g.RGBA,g.UNSIGNED_BYTE,p.ice);
     }
     this.sources[slot]=source;
   }
-  draw(ctx,layer,a,b,t,rect,width,height,dpr=1,attachments){
+  draw(ctx,layer,a,b,t,rect,width,height,dpr=1,attachments,exposures){
     const {g,canvas,u}=this;
     if(g.isContextLost())throw Error('Thermal context lost');
     if(this.sources[1]===a&&this.sources[0]!==a){
       this.sources.reverse();
       this.inner.shift();
       for(const n of [0,3])[this.textures[n],this.textures[n+1]]=[this.textures[n+1],this.textures[n]];
-      for(const data of [this.grid,this.profile,this.air])data.copyWithin(0,12);
-      this.rotation.copyWithin(0,6);
+      for(const data of [this.grid,this.profile,this.air])data.copyWithin(0,4*MAX_NESTS);
+      this.rotation.copyWithin(0,2*MAX_NESTS);
       this.sources[1]=null;
     }
     for(let i=3;i<5;i++){g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,this.textures[i])}
     const prior=attachments?.get(a)??a.profiles,next=attachments?.get(b)??b.profiles;
     this.upload(0,a,prior);this.upload(1,b,next);
     this.inner.bind(g);
+    this.steps.bind(g,exposures,prior,next,a.width);
     const sa=prior?.scene??a.scene,sb=next?.scene??b.scene;
     const seed=sb?.seed??sa?.seed??0;
     g.activeTexture(g.TEXTURE5);g.bindTexture(g.TEXTURE_2D,this.parcels);
@@ -290,12 +308,12 @@ export class ThermalView{
     g.uniform2fv(u.rotation,this.rotation);
     if(this.motion&&t>0&&t<1){
       const m=this.motion;m.fill(0);
-      for(let i=0;i<Math.min(3,prior?.length||0);i++){
+      for(let i=0;i<Math.min(MAX_NESTS,prior?.length||0);i++){
         const p=prior[i],j=next?.findIndex(q=>q.id===p.id)??-1;
-        if(j<0||j>=3)continue;
+        if(j<0||j>=MAX_NESTS)continue;
         const q=next[j],x=q.x-p.x,dx=x-a.width*Math.round(x/a.width),dy=q.y-p.y;
         m[i*2]=t*dx;m[i*2+1]=t*dy;
-        m[6+j*2]=(t-1)*dx;m[7+j*2]=(t-1)*dy;
+        m[2*(MAX_NESTS+j)]=(t-1)*dx;m[2*(MAX_NESTS+j)+1]=(t-1)*dy;
       }
       g.uniform2fv(u.motion,m);
     }

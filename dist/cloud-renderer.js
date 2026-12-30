@@ -1,3 +1,4 @@
+import {readExposures} from './cloud-steps.js';
 import {StormLight} from './thunder.js';
 import {say,t,stormText} from './i18n.js';
 import {CloudArchive} from './cloud-archive.js';
@@ -220,6 +221,7 @@ export class CloudRenderer {
           s.cloudU = d.cloudU; s.cloudV = d.cloudV;
         }
         s.convection = d.convection; s.fieldHumidity = d.humidity;
+        s.columnHeating=d.columnHeating;
         s.fieldVorticity = d.vorticity; s.fieldConvergence = d.convergence;
         s.landEnergy = d.landEnergy;
         s.fieldCoreSymmetry = d.coreResolved ? d.coreSymmetry : null;
@@ -293,6 +295,7 @@ export class CloudRenderer {
         f.setOcean(data.ocean);
         const steps=Math.floor((Math.max(0,sim.hours-f.time)+1e-8)/CLOUD_STEP_HOURS);
         f.advance(steps*CLOUD_STEP_HOURS,sim.env,data.systems);
+        details.exposeSteps=steps===1&&(this.layer==='cloud'||this.layer==='day-night');
         details.update(data.systems,sim.env,data.view,data.selectedId);
         this.cpuSky.update(f,data.systems,details.patches);
         this.archive?.record(f,details,data.systems,data.hours,this.cpuSky);
@@ -305,7 +308,8 @@ export class CloudRenderer {
         const channels=this.layer==='cloud'||this.layer==='day-night'?visibleChannels(f,details,data.systems):null;
         const candidates=f.time-this.lastCandidates>=6?f.candidates(data.systems):[];
         if(f.time-this.lastCandidates>=6)this.lastCandidates=f.time;
-        this.accept({channels,rain,wind,scalar,candidates,surface:surfaceSnapshot(f),winter:winterProbe(f,this.layer),
+        const exposures=readExposures(details,data.systems,channels?.meshes);
+        this.accept({channels,exposures,rain,wind,scalar,candidates,surface:surfaceSnapshot(f),winter:winterProbe(f,this.layer),
           width:sky.width,height:sky.height,buffer:pixels.buffer,hours:data.hours,fieldHours:f.time,seasonDay:f.seasonDay,
           pressureRange:this.layer==='pressure'?pressureRange(data.systems):null,
           diagnostics:details.diagnostics(data.systems),inspection:f.inspect(this.probe),layer:this.layer});
