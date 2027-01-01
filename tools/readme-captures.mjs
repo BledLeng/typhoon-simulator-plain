@@ -1,3 +1,4 @@
+import choose from './choose.cjs';
 // Capture the actual UI and exercise the example plugin in a fresh browser context.
 import {createRequire} from 'node:module';
 import {mkdir} from 'node:fs/promises';
@@ -22,6 +23,7 @@ try{
       await p.screenshot({path:output+'/'+lang+'-'+name+'.jpg',quality:91});
       console.log(lang,name);
     }
+    await (await import('./install-test-plugins.cjs')).default(p);
     await p.goto(site+'?lang='+lang);
     await p.waitForSelector('#home[open]');
     await snap('home');
@@ -30,14 +32,14 @@ try{
     await (await chooser).setFiles(sample);
     await p.waitForSelector('.home-notice:not(:empty)');
     await click('manage-mods');
-    assert.equal(await p.locator('.mod-row').count(),3);
+    assert.equal(await p.locator('.mod-row').count(),5);
     await p.goto(site+'?lang='+lang+'&case=pacific');
     await p.waitForFunction(()=>+document.querySelector('#map').dataset.cloudWorkerFrames>0);
     await p.locator('#day-time').evaluate(el=>{
       el.value=19*60;
       for(const type of ['input','change'])el.dispatchEvent(new Event(type));
     });
-    await p.selectOption('#time-rate','6');
+    await choose(p,'#time-rate','6');
     const time=()=>p.locator('#map').getAttribute('data-simulation-hours');
     await p.waitForFunction(()=>Math.abs(+document.querySelector('#map').dataset.simulationHours-19)<1e-5,null,{timeout:95000});
     const when=await time();
@@ -59,7 +61,7 @@ try{
     await p.locator('#studio.plugin-picker button').filter({hasText:lang==='zh'?'广角双红外':'Wide infrared'}).click();
     await p.waitForSelector('.plate-preview canvas');
     assert.equal(await p.locator('.choices button').count(),2);
-    assert.equal(await p.inputValue('#obs-rate'),'6');
+    assert.equal(await p.locator('#obs-rate').evaluate(b=>b.value),'6');
     await p.locator('.choices button').last().click();
     await snap('plugin');
     await click('studio-share');

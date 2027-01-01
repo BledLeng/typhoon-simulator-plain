@@ -6,7 +6,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 
-// The page can stage only its own generated images and data-only plugins.
+// The page can stage only its own generated images, numeric tables and data-only plugins.
 // It gets neither a filesystem path nor the URI selected by the user.
 public final class Exports {
     private final AtlasActivity owner;
@@ -20,7 +20,7 @@ public final class Exports {
     @JavascriptInterface public void feedback(boolean hold) { owner.feedback(hold); }
 
     @JavascriptInterface public synchronized boolean begin(String title, int bytes) {
-        if (file != null || title == null || !title.matches("[A-Za-z0-9_.-]{1,140}\\.(png|tmod)")
+        if (file != null || title == null || !title.matches("[A-Za-z0-9_.-]{1,140}\\.(png|tmod|csv)")
                 || bytes < 1 || bytes > 256*1024*1024) return false;
         try {
             name = title;

@@ -1,3 +1,4 @@
+import {setChoices} from './game-menu.js';
 import {say,language,t} from './i18n.js';
 import {basins} from './basin-labels.js';
 import {aceTable} from './ace.js';
@@ -32,10 +33,7 @@ export function bindRanking(panel,refresh) {
     get('ranking-mode').ariaLabel=say('排行方式','Rank by');
     wind.textContent=say('峰值风速','Peak wind');
     filter.ariaLabel=say('统计洋区','Basin');
-    const basin=filter.value;
-    filter.replaceChildren(new Option(say('全球','Global'),''));
-    for(const [key,label] of Object.entries(basins))filter.add(new Option(say(...label),key));
-    filter.value=basin;
+    setChoices(filter,[['',say('全球','Global')],...Object.entries(basins).map(([key,label])=>[key,say(...label)])]);
     note.textContent=say(
       '累积气旋能量（ACE）：每天 00、06、12、18 时，热带或亚热带气旋的 1 分钟风速达到 34 kt 时，累加风速的平方再除以 10,000。按该时刻所在洋区计入，不受手动定级影响。',
       'Accumulated cyclone energy (ACE) adds the squared one-minute wind in kt divided by 10,000 at 00, 06, 12 and 18 UTC for tropical or subtropical systems at or above 34 kt. Each observation counts in its current basin, independent of manual grades.');

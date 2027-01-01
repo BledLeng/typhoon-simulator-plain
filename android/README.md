@@ -1,6 +1,6 @@
 # Circling for Android
 
-Android 11+ / arm64-v8a. Circling 1.0.22 embeds Chromium 144.0.7559.250
+Android 11+ / arm64-v8a. Circling 1.0.23 embeds Chromium 144.0.7559.250
 via [OpenWebView 0.1.59](https://central.sonatype.com/artifact/io.github.openwebview/openwebview/0.1.59).
 The map and credits use the bundled engine, with no System WebView fallback.
 The engine is updated with the APK, not through the system provider.
@@ -40,7 +40,7 @@ and pass `--offline` to build with pre-cached Gradle dependencies.
 
 ```sh
 bash android/build.sh
-node tools/android-smoke.mjs android/dist/Circling-1.0.22.apk
+node tools/android-smoke.mjs android/dist/Circling-1.0.23.apk
 ```
 
 Set `JAVA_HOME`, `ANDROID_HOME`, and optionally `BUILD_TOOLS` or `GRADLE`

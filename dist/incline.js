@@ -161,7 +161,10 @@ export function inclinedView({canvas,controls,stage,paths,signal}){
   function draw(){
     const narrow=small.matches,large=container.classList.contains('slant-large');
     const portrait=large&&narrow&&innerHeight>innerWidth;
-    const w=software?(portrait?600:large?1120:narrow?672:864):portrait?960:large?1920:narrow?960:1344;
+    // Keep native pixels on pause/export. During playback the lighting
+    // pass needs only the displayed size, not a 2K offscreen plate.
+    const moving=!!advance;
+    const w=software?(portrait?600:large?1120:narrow?672:864):moving?(portrait?720:large?1408:narrow?768:1024):portrait?960:large?1920:narrow?960:1344;
     const h=Math.round(w*(portrait?clamp((innerHeight*.87-112)/Math.max(1,innerWidth-30),.72,1.8):.625));
     // Cover the far corners at maximum tilt and any heading. Reuse the
     // current texture until a zoom actually crosses a resolution band.
@@ -170,10 +173,10 @@ export function inclinedView({canvas,controls,stage,paths,signal}){
     const span=Math.min(base,(full-48)/border)/pose.zoom;
     const need=border*span+48;
     const target=Math.min(full,need*1.065);
-    const size=portrait?h:large?1:0;
+    const size=(portrait?h:large?1:0)+(moving?10000:0);
     if(loaded!==frame||textureSpan+.01<need||textureSpan>target*1.58||activeScene!==size){
       textureSpan=target;
-      layer.prepare(frame,target,large?1504:narrow?960:1344);
+      layer.prepare(frame,target,moving?(large?1088:narrow?704:896):(large?1504:narrow?960:1344));
       loaded=frame;activeScene=size;
     }
     layer.draw({heading:pose.heading*rad,tilt:pose.tilt*rad,span},w,h,transient);

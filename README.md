@@ -8,9 +8,9 @@ A typhoon moves west across the Philippine Sea. Where did it take the most heat 
 
 Circling runs a global cyclone simulation on your device. Start with a random world or create a disturbance and steer it yourself. **All storms and satellite images here are simulated. This is not a forecast or live weather feed.**
 
-**[Circling 1.0.22](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.22)** · [Cold surges, rain and snow, continuous 2.5D playback and ACE](docs/1.0.22.md#english)
+**[Circling 1.0.23](https://github.com/BledLeng/typhoon-simulator-plain/releases/tag/v1.0.23)** · [50 forecast tracks, offline city search and new plugin tools](docs/1.0.23.md#english)
 
-In winter, release a cold surge north of a mountain range. Compare **Cold air** on either side of a pass, then look at **Precipitation** and **Snow cover & ice**. The strength you set belongs to the source. The model does not subtract that same number from every place along the route.
+Will the cyclone recurve or cross the coast? Install **Forecast analysis**, pin a track and resume the simulation. You can compare the outlook with the path the storm actually takes in your run.
 
 ## Downloads
 
@@ -22,19 +22,34 @@ In winter, release a cold surge north of a mountain range. Compare **Cold air** 
 
 [Release notes and checksums](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest) · [Source license](LICENSE) · [Data credits](dist/data/README.md)
 
+## Optional plugins
+
+A fresh installation has no plugins. Download the `.tmod` files you want, choose **Add plugin** on the globe screen, then select the files. The observation button opens a single viewer directly or shows a menu if several are enabled.
+
+| Download | Try it on a storm |
+| --- | --- |
+| [Forecast analysis](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/official-forecast.tmod) | Compare 50 tracks up to 120 hours ahead, pin a member or sample passage probability. |
+| [Satellite Studio](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/official-satellite.tmod) | Replay cloud water, OTT, RBTOP or convection. Use **Share** to export a frame or animation. |
+| [Warm core analysis](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/official-warm-core.tmod) | Compare synthetic ATMS and AMSU-A scans at the same time. |
+| [2.5D view](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/official-incline.tmod) | Orbit around the modeled clouds as they evolve. |
+
+[![The 50-member ensemble for 01W, with individual wind histories and pressure estimates](docs/views/en-forecast.jpg)](docs/views/en-forecast.jpg)
+
+**Passage** counts members whose simulated center comes within 120 km of a point by the selected time. It does not estimate the probability of damaging winds.
+
 ## You decide when to issue an advisory
 
 Open **Settings → Split view** to keep the storm list and layers beside the map. Drag the divider to resize it. The layout remembers your choice across launches; on narrow screens the list becomes a horizontal strip.
 
-[![Haixing and the layer selector in split view](docs/views/en-split.jpg)](docs/views/en-split.jpg)
+[![The storm list and the layer selector in split view](docs/views/en-split.jpg)](docs/views/en-split.jpg)
 
 Turn on **Weather agency** and optionally **Pause on detection**. Select a system, choose **Grade**, then issue an advisory. The first grade with a threshold of at least 34 kt assigns the next available name for that basin. Previewing a grade does not use up a name. Choose **Review** to update the grade. Advisories stay with your save and do not change the simulated wind or pressure.
 
-[![Haixing, two advisories 24 simulated hours apart](docs/views/en-agency.jpg)](docs/views/en-agency.jpg)
+[![A storm being regraded in Weather agency mode](docs/views/en-agency.jpg)](docs/views/en-agency.jpg)
 
 ## Look inside a storm
 
-Select a storm and open **Observations → Warm core analysis**. Switch between ATMS and AMSU-A at the same time step. A larger footprint can average the eye together with the surrounding eyewall. **Quality** measures how well the simulated scan resolves the core, not how strong the cyclone is.
+With the plugins installed, select a storm and open **Observations → Warm core analysis**. Switch between ATMS and AMSU-A at the same time step. A larger footprint can average the eye together with the surrounding eyewall. **Quality** measures how well the simulated scan resolves the core, not how strong the cyclone is.
 
 Open **2.5D view** to play the storm's recorded frames. Orbit and zoom while playback continues. The relief comes from modeled cloud columns, not a measured three-dimensional volume. [How to read the plots](docs/1.0.18.md).
 
@@ -66,9 +81,9 @@ These four views show `01W` at **19:00 on day one**. The simulation used seed 11
 
 ## Make a plugin
 
-A `.tmod` is UTF-8 JSON that configures a built-in observation tool. It cannot run code, add physics or fetch data. The satellite example below widens the view and keeps just two infrared products.
+A `.tmod` is UTF-8 JSON. Version 1 configures a viewer. Version 2 adds [dashboards with formulas and CSV export](examples/intensity-lab.tmod) and [map overlays](examples/pacific-watch.tmod). Plugins do not run scripts or fetch data. See the [format guide](PLUGINS.md) or try this two-channel infrared preset.
 
-[Download wide-ir.tmod](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/wide-ir.tmod) · [View the file](examples/wide-ir.tmod) · [Built-in preset](dist/official-satellite.tmod)
+[Download wide-ir.tmod](https://github.com/BledLeng/typhoon-simulator-plain/raw/refs/tags/v1.0.23/examples/wide-ir.tmod) · [View the file](examples/wide-ir.tmod) · [Official manifest](plugins/official-satellite.tmod)
 
 ```json
 {
@@ -85,7 +100,7 @@ A `.tmod` is UTF-8 JSON that configures a built-in observation tool. It cannot r
 ```
 
 1. Download the file or save this block as `wide-ir.tmod`, not `wide-ir.tmod.txt`. Use a plain text editor. Change the ID before making your own copy.
-2. Choose **Home → Add plugin**, select the file, then select the globe. Choose a storm and open **Observations → Wide infrared** from the storm bar.
+2. Choose **Home → Add plugin** and select the file. Choose the globe, then a storm. Open **Observations** and choose **Wide infrared** if a menu appears.
 3. Toggle **IR · OTT** and **IR · RB**. Scrub the lifetime slider or play at **6 fps**. Open **Share**, choose PNG or APNG, then expand **Save options** and confirm. APNG requires multiple frames.
 
 [![Wide infrared running on 01W with the RB palette and 6 fps selected](docs/views/en-plugin.jpg)](docs/views/en-plugin.jpg)
@@ -99,9 +114,9 @@ A `.tmod` is UTF-8 JSON that configures a built-in observation tool. It cannot r
 | `fps` | Initial playback rate: `1, 2, 4, 6, 8, 12, 15, 24, 30`. This does not speed up the simulation. |
 | `extent` | Number from `0.7` to `1.6`. `1` is the standard view. A larger number covers more area. |
 
-For a sounder preset, [download warm-core.tmod](https://github.com/BledLeng/typhoon-simulator-plain/releases/latest/download/warm-core.tmod) or [read the manifest](examples/warm-core.tmod). Use `"engine": "warm-core"` and one or both of `"atms"` and `"amsu"` in `products`. Omit `fps` and `extent` entirely. 2.5D is built in and needs no manifest.
+For a [warm core preset](examples/warm-core.tmod), use `"engine": "warm-core"` and one or both of `"atms"` and `"amsu"` in `products`. Omit `fps` and `extent`. [2.5D view](plugins/official-incline.tmod) uses `"engine": "incline"` with `["relief"]`.
 
-Keep each file within **16 KiB**. **Manage plugins** allows up to 12 installations including the official presets. Remove the old copy before reimporting the same ID. You can restore the official presets there. See [mods.js](dist/mods.js) for validation.
+Limit: **64 KiB per file**, **32 plugins** in total. Reimport v2 plugins with the same ID and a higher `revision` to upgrade. For v1, remove the old copy first. You can disable or export plugins under **Manage plugins**. [Validation rules](dist/mods.js).
 
 ## What the images measure
 

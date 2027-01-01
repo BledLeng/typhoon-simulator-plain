@@ -1,3 +1,4 @@
+import choose from './choose.cjs';
 // Isolated browser context only. No changes to the user's live simulation.
 import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
@@ -17,7 +18,7 @@ try{
   };
   await p.goto(origin+'?lang=en');
   await click('#start-preferences');
-  await p.selectOption('#pref-language','zh');
+  await choose(p,'#pref-language','zh');
   assert.equal(await p.textContent('#preferences-title'),'设置');
   await click('#pref-split');
   await click('#pref-agency');
@@ -31,7 +32,17 @@ try{
   await wait('#navigator .watch-row');
   assert.equal(await p.locator('html').getAttribute('lang'),'zh-CN');
   await click('#pause');
-  await shape('#navigator,#navigator .watch-row');
+  await shape('#navigator .watch-row,#navigator #find,#navigator [data-product]');
+  const checkDock=async width=>{
+    const dock=await p.evaluate(()=>{
+      const nav=document.getElementById('navigator'),r=nav.getBoundingClientRect();
+      const clock=document.querySelector('.simulation-clock').getBoundingClientRect();
+      return [r.left,r.top,r.width,innerHeight-r.bottom,getComputedStyle(nav).borderRadius,
+        Math.round(clock.x+clock.width/2-(innerWidth+r.right)/2)];
+    });
+    assert.deepEqual(dock,[0,0,width,0,'0px',0]);
+  };
+  await checkDock(292);
   // Empty → first detection → crowded rail → dissipation. A tool already
   // under the pointer must not move and the last cyclone must be reachable.
   const rail=await p.evaluate(()=>{
@@ -56,12 +67,13 @@ try{
   await p.press('#divider','ArrowRight');
   const width=await p.getAttribute('#divider','aria-valuenow');
   assert.equal(width,'300');
+  await checkDock(300);
   await click('.watch-row');await click('#review-storm');
   await shape('#bulletin,.observations');
   assert.equal(await p.locator('#storm-name,#pick-name').count(),0);
-  await p.selectOption('#grade','热带低压');
+  await choose(p,'#grade','热带低压');
   assert.ok(await p.isHidden('#assigned-name'));
-  await p.selectOption('#grade','热带风暴');
+  await choose(p,'#grade','热带风暴');
   const name=await p.innerText('#assigned-name strong');
   assert.ok(name);
   await click('#issue');
@@ -74,7 +86,7 @@ try{
   await click('#issue');
   await click('#review-storm');
   assert.equal(await p.locator('#issued li').count(),2);
-  await p.selectOption('#grade','热带低压');
+  await choose(p,'#grade','热带低压');
   assert.match(await p.innerText('#issue'),/降级/);
   await click('#issue');
   await click('#close-panel');
@@ -104,7 +116,7 @@ try{
   assert.equal(await p.isChecked('#pref-particles'),false);
   await click('#pref-agency');
   await click('#pref-split');
-  await p.selectOption('#pref-language','en');
+  await choose(p,'#pref-language','en');
   await click('#preferences .dismiss');
   assert.ok(await p.isHidden('#navigator'));
   assert.ok(await p.isHidden('#watch-strip'));

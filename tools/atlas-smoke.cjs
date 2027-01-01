@@ -1,3 +1,4 @@
+const choose=require('./choose.cjs');
 // NODE_PATH or a project-local installation of Playwright. No external website.
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
@@ -99,7 +100,7 @@ const target = process.argv[2] || 'http://127.0.0.1:8786/';
     await click('play-game');await page.waitForSelector('#home',{state:'hidden'});
     await click('time-reveal');
     assert.equal(await page.textContent('#sim-calendar'),'Aug 28 · Summer');
-    await page.selectOption('#time-rate','24');
+    await choose(page,'#time-rate','24');
     const n=Math.floor(Number(time))+1+17/60;
     await page.locator('#day-time').evaluate((el,n)=>{
       el.value=n*60;el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));

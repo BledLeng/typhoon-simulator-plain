@@ -1,3 +1,4 @@
+import {anchor,place} from './motion.js';
 // Anchored to a button or a map point. CSS handles overflow on short screens.
 export class PopupMenu {
   constructor(element, selector, choose, onClose, navigation = selector) {
@@ -23,7 +24,7 @@ export class PopupMenu {
   get isOpen() { return !this.element.hidden; }
   // A click opens the menu as usual. A press held on its trigger can flow
   // directly into a single selection; scrolling an open menu stays native.
-  bindTrigger(button,toggle){
+  bindTrigger(button,toggle,activate=toggle){
     let hold,swallow=false;
     const mark=item=>{
       this.highlight?.classList.remove('tracking');
@@ -37,7 +38,7 @@ export class PopupMenu {
     };
     button.addEventListener('click',e=>{
       if(e.detail&&swallow){swallow=false;return}
-      toggle();
+      activate();
     });
     button.addEventListener('pointerdown',e=>{
       if(e.button!==0||!e.isPrimary)return;
@@ -76,27 +77,34 @@ export class PopupMenu {
     const inset=side=>Math.max(gap,parseFloat(style.getPropertyValue('--inset-'+side))||0);
     const bottom=innerHeight-inset('bottom');
     const rect=trigger?.getBoundingClientRect();
+    const rail=trigger?.id==='layer-toggle'&&trigger.closest('#navigator');
+    // Align the menu to the outer pill, not the inset touch target. On
+    // phones the pill is at the lower left; on wide maps it ends the top bar.
+    const bar=trigger?.closest('.map-shell > #products')?.getBoundingClientRect();
+    if(bar){
+      above=bar.top;
+      y=bar.bottom;
+    }
     const anchored=rect&&trigger.id!=='map';
     const below=bottom-y-gap,upper=above-inset('top')-gap;
     // A long list scrolls on the available side of its trigger. Never
     // cover the button, or derive the origin from the animated rectangle.
-    if(anchored)el.style.maxHeight=Math.min(560,Math.max(upper,below))+'px';
+    if(anchored)el.style.maxHeight=Math.min(560,rail?bottom-inset('top'):Math.max(upper,below))+'px';
     const width=el.offsetWidth,height=el.offsetHeight;
-    const left=trigger?.id==='layer-toggle'?rect.right-width:x;
-    const desired=height>below&&upper>below?above-height-gap:y+gap;
+    const left=rail?rail.getBoundingClientRect().right+gap:bar
+      ? ((rect.left+rect.right)/2<innerWidth/2?bar.left:bar.right-width) : x;
+    const desired=rail?rect.top+(rect.height-height)/2:height>below&&upper>below?above-height-gap:y+gap;
     el.style.left=Math.max(inset('left'),Math.min(left,innerWidth-width-inset('right')))+'px';
     el.style.top=Math.max(inset('top'),Math.min(desired,bottom-height))+'px';
-    const tx=anchored?rect.left+rect.width/2:x;
-    const ty=anchored?rect.top+rect.height/2:y;
-    el.style.transformOrigin=Math.max(12,Math.min(width-12,tx-el.offsetLeft))+'px '+
-      Math.max(0,Math.min(height,ty-el.offsetTop))+'px';
-    const focus = el.querySelector('.option-title,[aria-checked="true"],input') || el.querySelector('button');
+    anchor(el,anchored?trigger:{x,y});
+    const focus = el.querySelector('.option-title,[aria-checked="true"],[aria-selected="true"],input') || el.querySelector('button');
     focus?.focus({preventScroll:true});
     if(focus)el.scrollTop=focus.offsetTop-(el.clientHeight-focus.offsetHeight)/2;
   }
   close() {
     if (!this.isOpen) return;
     const restore = this.element.contains(document.activeElement);
+    place(this.element);
     this.highlight?.classList.remove('tracking');this.highlight=null;
     this.element.hidden = true;
     this.onClose?.();

@@ -16,13 +16,17 @@
   <link rel="modulepreload" href="./satellite-scales.js?v=ott-magenta-48">
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
   <link rel="preload" as="image" href="./orbit.webp">
-  <link rel="stylesheet" href="./styles.css?v=atlas-4">
+  <link rel="stylesheet" href="./styles.css?v=atlas-5">
   <link rel="stylesheet" href="./studio.css">
   <link rel="stylesheet" href="./interaction.css">
   <link rel="stylesheet" href="./touch.css">
-  <link rel="stylesheet" href="./instruments.css?v=3">
+  <link rel="stylesheet" href="./instruments.css?v=5">
   <link rel="stylesheet" href="./events.css">
   <link rel="stylesheet" href="./workspace.css">
+  <link rel="stylesheet" href="./forecast.css">
+  <link rel="stylesheet" href="./game-menu.css">
+  <link rel="stylesheet" href="./motion.css">
+  <link rel="stylesheet" href="./mod-view.css">
 </head>
 <body>
   <main class="map-shell" inert data-zh-aria-label="全球气旋地图" aria-label="Global cyclone map">
@@ -46,8 +50,8 @@
       <button id="layer-toggle" aria-label="Map layers" data-cn="地图显示类型" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span id="current-layer"></span><span id="more-title" data-cn="全部图层">All layers</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
     </nav>
     <dialog id="search">
-      <form method="dialog"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
-        <input type="search" id="query" autocomplete="off" autofocus>
+      <form method="dialog"><label class="query-field"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
+        <input type="search" id="query" autocomplete="off" autofocus></label>
         <button id="search-source" type="button" aria-expanded="false" aria-controls="search-scopes"><span></span><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
         <button aria-label="Close" data-cn="关闭"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </form>
@@ -56,7 +60,11 @@
     </dialog>
     <div class="simulation-clock surface" data-zh-aria-label="模拟时间控制" aria-label="Simulation clock">
       <div class="clock-reading">
-        <button type="button" id="pause" aria-pressed="false" data-zh-aria-label="暂停模拟" aria-label="Pause simulation" data-zh-title="暂停或继续" title="Pause or resume"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="22"/><path class="pause-bars" d="M15 15a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2zm9 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2z"/><path class="play-arrow" d="M17 14.7q0-2.5 2.3-1.3l13 7.2q2.4 1.4 0 2.8l-13 7.2Q17 31.8 17 29.3z"/></svg></button><label for="pause" id="sim-time"></label>
+        <button type="button" id="pause" aria-pressed="false" data-zh-aria-label="暂停模拟" aria-label="Pause simulation" data-zh-title="暂停或继续" title="Pause or resume"><svg viewBox="0 0 52 44" aria-hidden="true">
+          <path class="day-base" data-inset="1.2"/>
+          <path class="day-progress" data-inset="1.2" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/>
+          <path class="day-face" data-inset="4"/>
+          <g transform="translate(8 4) scale(.81818)"><path class="pause-bars" d="M15 15a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2zm9 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2z"/><path class="play-arrow" d="M17 14.7q0-2.5 2.3-1.3l13 7.2q2.4 1.4 0 2.8l-13 7.2Q17 31.8 17 29.3z"/></g></svg></button><label for="pause" id="sim-time"></label>
         <div class="clock-info">
         <button type="button" id="time-reveal" aria-controls="schedule" aria-expanded="false">
           <small><span id="sim-calendar"></span><span id="sim-day"></span><span id="actual-rate"></span></small>
@@ -70,7 +78,7 @@
         <div class="hours" aria-hidden="true"></div>
         <input id="day-time" type="range" min="0" max="1440" step="any" data-cn="拖动设置定时暂停" aria-label="Drag to schedule a pause">
       </div>
-      <label class="rates"><select id="time-rate" aria-label="Simulation speed" data-cn="模拟速度"></select><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></label>
+      <div class="rates"><button type="button" id="time-rate" aria-label="Simulation speed" data-cn="模拟速度"></button><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
     </div>
 
     <div class="map-state" id="status" role="status"><span data-zh-text="正在加载海岸线…">Loading coastlines…</span></div>
@@ -104,7 +112,7 @@
         <div id="ace-overview" hidden>
           <div><strong id="ace-sum"></strong><span>ACE</span></div>
           <div id="ace-filter">
-            <select id="ace-basin" aria-label="Basin"></select>
+            <button type="button" id="ace-basin" aria-label="Basin"></button>
             <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
           </div>
           <small id="ace-scope"></small>
@@ -117,7 +125,8 @@
       <div class="inspector-content">
       <div class="panel-title">
         <button id="expand-storm" aria-controls="storm-details" aria-expanded="false">
-          <strong id="system-title"></strong><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          <svg class="vortex" viewBox="0 0 24 24" aria-hidden="true"><path id="vortex-path" fill="currentColor" fill-rule="evenodd" stroke="none" d="M21 1C13 1 5 5 5 12a7 7 0 0 0 9.7 6.45C12 20.9 7.1 21.8 3 23c8 0 16-4 16-11A7 7 0 0 0 9.3 5.55C12 3.1 16.9 2.2 21 1ZM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/></svg>
+          <strong id="system-title"><span></span><i aria-hidden="true"> · </i><small></small></strong><svg class="disclosure" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <div id="storm-mods" hidden></div>
         <button id="review-storm" type="button" aria-haspopup="dialog" hidden></button>
@@ -179,11 +188,35 @@
 
     <aside id="satellite-scale" data-zh-aria-label="模拟云图色标" aria-label="Simulated satellite legend" hidden><strong></strong><canvas width="261" height="1" aria-hidden="true"></canvas><small><span></span><span></span><span></span></small></aside>
   </main>
-  <dialog id="home" aria-labelledby="game-title" autofocus>
+  <dialog id="home" data-arrival aria-labelledby="game-title" autofocus>
     <div class="home-sky" aria-hidden="true"></div>
     <div class="home-earth" aria-hidden="true">
+      <svg class="ephemeris far-orbit" viewBox="-500 -500 1000 1000" aria-hidden="true">
+        <path d="M-659 0 A659 187 0 0 1 659 0" transform="rotate(-24)"/>
+      </svg>
       <img class="home-poster" src="./orbit.webp" alt="" fetchpriority="high">
       <canvas id="home-projection" aria-hidden="true" hidden></canvas>
+      <svg class="ephemeris near-orbit" viewBox="-500 -500 1000 1000" aria-hidden="true">
+        <defs>
+          <linearGradient id="arc-light" x1="0" y1="0" x2="1" y2="0">
+            <stop stop-color="#9bdcff" stop-opacity=".2"/>
+            <stop offset=".21" stop-color="#d6f2ff" stop-opacity=".9"/>
+            <stop offset=".69" stop-color="#98cdff" stop-opacity=".19"/>
+            <stop offset="1" stop-color="#9bdcff" stop-opacity=".25"/>
+          </linearGradient>
+          <radialGradient id="beacon-light">
+            <stop stop-color="white"/><stop offset=".1" stop-color="#8adaff" stop-opacity=".94"/>
+            <stop offset=".35" stop-color="#469cff" stop-opacity=".46"/><stop offset="1" stop-color="#2a86ff" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <g transform="rotate(-24)">
+          <path d="M-659 0 A659 187 0 0 0 659 0" stroke="url(#arc-light)"/>
+          <g class="beacon" transform="translate(-391 150.54)" stroke="none">
+            <circle r="35" fill="url(#beacon-light)"/>
+            <circle r="4.7" fill="#fff"/>
+          </g>
+        </g>
+      </svg>
     </div>
     <button id="play-game" type="button" aria-label="Enter the map"></button>
     <button class="home-mark" id="home-settings" popovertarget="home-options" aria-label="Circling settings" data-zh-aria-label="Circling 设置"><img src="mark.svg" alt=""></button>
@@ -198,12 +231,12 @@
         <span data-en="Buy me a coffee" data-zh="请我喝杯咖啡"></span>
       </button>
     </div>
-    <div class="home-name">
-      <h1 id="game-title">Circling</h1>
-      <p data-en="Tropical Cyclone Simulator" data-zh="热带气旋模拟器"></p>
-    </div>
     <div class="home-main">
-      <div class="home-actions surface">
+      <div class="home-name">
+        <h1 id="game-title">Circling</h1>
+        <p data-en="Tropical Cyclone Simulator" data-zh="热带气旋模拟器"></p>
+      </div>
+      <div class="home-actions">
         <button id="manage-saves" disabled><svg viewBox="0 0 24 24"><path d="M4 9h16v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM3 4h18v5H3zM10 13h4"/></svg><span data-en="Saves" data-zh="存档"></span></button>
         <button id="manage-mods"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span data-en="Plugins" data-zh="插件"></span></button>
         <button id="add-mod" type="button"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg><span data-en="Add plugin" data-zh="添加插件"></span></button>
@@ -237,10 +270,10 @@
         if(e.target===home&&['Enter',' '].includes(e.key)){e.preventDefault();queue()}
       };
       home.oncancel=e=>e.preventDefault();
-      home.showModal();
+      home.showModal();home.focus({preventScroll:true});
     })();
   </script>
-  <input type="file" id="mod-file" accept=".tmod" hidden>
+  <input type="file" id="mod-file" multiple accept=".tmod" hidden>
   <dialog id="studio" aria-labelledby="studio-title">
     <header><h2 id="studio-title"></h2><button id="studio-share" class="share-button" hidden aria-label="Share" data-cn="分享" popovertarget="studio-actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5 12 2.5l4 4M12 3v12M7 10H5.5A1.5 1.5 0 0 0 4 11.5v8A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H17"/></svg></button><button id="studio-close" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
     <div id="studio-actions" class="share-menu surface" popover></div>

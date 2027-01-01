@@ -81,7 +81,7 @@ export function segments(bar,selector,signal){
     const s=bar.style;
     s.setProperty('--sx',b.offsetLeft+'px');s.setProperty('--sy',b.offsetTop+'px');
     s.setProperty('--sw',b.offsetWidth+'px');s.setProperty('--sh',b.offsetHeight+'px');
-    bar.classList.add('segmented');
+    if(!bar.classList.contains('segmented'))bar.classList.add('segmented');
   }
   const refresh=()=>{if(!drag)position()};
   let viewport=innerWidth;
@@ -89,7 +89,7 @@ export function segments(bar,selector,signal){
     if(viewport!==innerWidth){
       viewport=innerWidth;
       bar.classList.add('relayout');
-      drag=null;refresh();
+      drag=null;bar.removeAttribute('data-sliding');refresh();
       // Commit resized bounds without animating across a new layout.
       requestAnimationFrame(()=>bar.classList.remove('relayout'));
     }else refresh();
@@ -98,37 +98,80 @@ export function segments(bar,selector,signal){
   const mo=new MutationObserver(records=>{if(records.some(r=>r.target!==bar))refresh()});
   mo.observe(bar,{subtree:true,attributes:true,attributeFilter:['aria-pressed','aria-selected','class']});
   signal?.addEventListener('abort',()=>{ro.disconnect();mo.disconnect();fill.remove()},{once:true});
-  // Horizontal slide commits once, on release. Moving off the control
-  // cancels. Vertical movement stays available to the parent scroller.
+  // Measure once per gesture. The pill moves continuously, even across
+  // gaps, but the expensive product change happens only on release.
+  let ignoreClick=false;
+  bar.addEventListener('click',e=>{
+    if(!e.detail||!ignoreClick)return;
+    ignoreClick=false;e.preventDefault();e.stopImmediatePropagation();
+  },{signal,capture:true});
   bar.addEventListener('pointerdown',e=>{
-    const b=e.target.closest('button');
-    if(!e.isPrimary||e.button!==0||!b||b.disabled||b.id==='layer-toggle')return;
-    drag={id:e.pointerId,start:e.clientX,y:e.clientY,choice:b};
+    ignoreClick=false;
+    if(!e.isPrimary||e.button!==0||bar.closest('#navigator'))return;
+    const direct=e.target.closest('button');
+    if(direct?.matches('[data-no-slider],:disabled'))return;
+    const box=bar.getBoundingClientRect(),scale=box.width/bar.offsetWidth;
+    if(!(scale>0))return;
+    const pressX=(e.clientX-box.left)/scale+bar.scrollLeft;
+    const pressY=(e.clientY-box.top)/(box.height/bar.offsetHeight);
+    const b=direct||items.find(item=>!item.matches('[data-no-slider],:disabled')&&item.offsetWidth&&
+      pressY>=item.offsetTop-4&&pressY<item.offsetTop+item.offsetHeight+4&&
+      pressX>=item.offsetLeft-4&&pressX<=item.offsetLeft+item.offsetWidth+4);
+    if(!b)return;
+    const row=items.filter(item=>!item.hasAttribute('data-no-slider')&&item.offsetWidth&&item.offsetTop===b.offsetTop)
+      .map(item=>({item,x:item.offsetLeft,w:item.offsetWidth,center:item.offsetLeft+item.offsetWidth/2}));
+    if(row.length<2)return;
+    bar.style.setProperty('--slide-start',row[0].x+'px');
+    bar.style.setProperty('--slide-end',row.at(-1).x+row.at(-1).w+'px');
+    drag={gap:!direct,id:e.pointerId,start:e.clientX,y:e.clientY,choice:b,row,box,scale,
+      first:b.offsetLeft+b.offsetWidth/2,top:b.offsetTop,height:b.offsetHeight};
+    // Preview immediately on contact, but do not change products until release.
+    // A vertical scroll, capture loss or cancelled press restores selection.
+    position(b);
   },{signal});
+  function track(e){
+    const g=drag,{row,box,scale}=g;
+    const x=(e.clientX-box.left)/scale+bar.scrollLeft;
+    const y=(e.clientY-box.top)/scale;
+    const last=row.at(-1);
+    const inside=y>=g.top&&y<=g.top+g.height&&x>=row[0].x&&x<=last.x+last.w;
+    const hit=inside&&row.find((b,i)=>i===row.length-1||x<(b.x+b.w+row[i+1].x)/2);
+    const choice=hit&&!hit.item.disabled?hit.item:null;
+    if(choice&&choice!==g.choice&&e.isTrusted&&e.pointerType==='touch')android?.feedback?.(false);
+    g.choice=choice;
+    const cx=Math.max(row[0].center,Math.min(last.center,g.first+(e.clientX-g.start)/scale));
+    const w=(hit||row.find(b=>b.item===selected())||row[0]).w;
+    bar.style.setProperty('--slide-anchor',cx+'px');
+    bar.style.setProperty('--sw',w+'px');
+    bar.style.setProperty('--sx',Math.min(last.x+last.w-w,Math.max(row[0].x,cx-w/2))+'px');
+    bar.style.setProperty('--sy',g.top+'px');
+    bar.style.setProperty('--sh',g.height+'px');
+  }
   bar.addEventListener('pointermove',e=>{
     if(e.pointerId!==drag?.id)return;
     if(!drag.sliding){
-      if(Math.abs(e.clientX-drag.start)<5)return;
-      if(Math.abs(e.clientY-drag.y)>Math.abs(e.clientX-drag.start)){drag=null;return}
-      drag.sliding=true;
+      const dx=Math.abs(e.clientX-drag.start),dy=Math.abs(e.clientY-drag.y);
+      if(Math.max(dx,dy)<4)return;
+      if(dy>dx){drag=null;ignoreClick=true;refresh();return}
+      drag.sliding=ignoreClick=true;
+      bar.setAttribute('data-sliding','');
       bar.setPointerCapture(e.pointerId);
     }
-    const item=document.elementFromPoint(e.clientX,e.clientY)?.closest('button');
-    const choice=items.includes(item)&&!item.disabled&&item.id!=='layer-toggle'?item:null;
-    if(drag.choice===choice)return;
-    if(choice&&e.isTrusted&&e.pointerType==='touch')android?.feedback?.(false);
-    drag.choice=choice;
-    position(choice??selected());
+    track(e);
   },{signal});
   const end=e=>{
-    if(e.pointerId!==drag?.id)return;
-    const {choice,sliding}=drag;drag=null;
-    if(sliding&&e.type==='pointerup'&&choice)choice.click();
+    if(e.pointerId!==drag?.id||(e.type==='lostpointercapture'&&e.target!==bar))return;
+    const commit=(drag.sliding||drag.gap)&&e.type==='pointerup';
+    if(commit&&drag.sliding)track(e);
+    const choice=drag.choice;drag=null;
+    bar.removeAttribute('data-sliding');
+    if(commit&&choice&&choice!==selected())choice.click();
     refresh();
   };
   for(const type of ['pointerup','pointercancel','lostpointercapture'])bar.addEventListener(type,end,{signal});
-  // A mouse can leave without capture before clearing the drag threshold.
-  bar.addEventListener('pointerleave',()=>{if(!drag?.sliding)drag=null},{signal});
+  bar.addEventListener('pointerleave',e=>{
+    if(drag?.id===e.pointerId&&!drag.sliding){drag=null;refresh()}
+  },{signal});
   refresh();
 }
 
@@ -160,16 +203,22 @@ export function dragSheet(panel,handle,dismiss){
   handle.addEventListener('pointerdown',e=>{
     if(!mobile.matches||!e.isPrimary||e.button!==0||panel.hasAttribute('aria-busy')||
       e.target.closest('button,input,select,a'))return;
-    grab={id:e.pointerId,y:e.clientY,dy:0,v:0,at:e.timeStamp};
-    handle.setPointerCapture(e.pointerId);
+    // A drag may begin mid-entry or during a cancelled drag's return.
+    // Resolve calc()/percent translation from the actual painted position.
+    const top=panel.getBoundingClientRect().top;
     panel.classList.add('pulling');
+    const start=top-panel.getBoundingClientRect().top;
+    grab={id:e.pointerId,y:e.clientY,dy:0,v:0,at:e.timeStamp,start};
+    panel.style.translate='0 '+start+'px';
+    handle.setPointerCapture(e.pointerId);
   });
   handle.addEventListener('pointermove',e=>{
     if(e.pointerId!==grab?.id)return;
     const dy=e.clientY-grab.y,dt=e.timeStamp-grab.at;
     if(dt>0)grab.v=.45*grab.v+.55*(dy-grab.dy)/dt;
     grab.dy=dy;grab.at=e.timeStamp;
-    panel.style.translate='0 '+(dy>0?dy:-12*Math.tanh(-dy/48))+'px';
+    const offset=grab.start+dy;
+    panel.style.translate='0 '+(offset>0?offset:-12*Math.tanh(-offset/48))+'px';
   });
   const end=e=>{
     if(e.pointerId!==grab?.id)return;

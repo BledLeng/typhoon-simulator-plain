@@ -19,6 +19,7 @@ try{
   b=await chromium.launch({channel:'chrome'});
   const c=await b.newContext({viewport:{width:1320,height:820}}),p=await c.newPage();
   const errors=[];p.on('pageerror',e=>errors.push(String(e)));p.setDefaultTimeout(17000);
+  await (await import('./install-test-plugins.cjs')).default(p);
   await p.goto(url+'?case=pacific&lang=zh');
   await p.waitForFunction(()=>document.querySelector('#map')?.dataset.ready==='true');
   await p.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated');
@@ -27,16 +28,16 @@ try{
     if(!cacheName)throw Error('No offline cache installed');
     const cache=await caches.open(cacheName);
     const paths=(await cache.keys()).map(r=>new URL(r.url).pathname);
-    return {total:paths.length,isolated:crossOriginIsolated,missing:['/thunder.wav','/official-warm-core.tmod',
+    return {total:paths.length,isolated:crossOriginIsolated,missing:['/thunder.wav','/cities.js','/places.generated.js','/mod-view.js','/forecast-worker.js','/forecast-members.js','/control-tracking.js','/game-menu.js','/relief-history.js',
       '/slant-render.js','/cloud-parallel.wasm','/cloud-stripe.js','/data/elevation.i16'].filter(k=>!paths.includes(k))};
   });
   assert.deepEqual(state.missing,[],JSON.stringify(state));assert.ok(state.isolated);
   await c.setOffline(true);await p.reload({waitUntil:'domcontentloaded'});
   await p.waitForFunction(()=>Number(document.querySelector('#map').dataset.simulationHours)>1);
   await p.click('#find');await p.locator('#matches button').filter({hasText:'01W'}).first().click();
-  for(const name of ['warm-core','incline']){
+  for(const name of ['warm-core','forecast','incline']){
     await p.click('#storm-mods button');await p.click('#studio.plugin-picker [data-engine="'+name+'"]');
-    await p.waitForSelector(name==='warm-core'?'.scan-stage canvas[data-product=atms]':'.scan-stage canvas[data-render]');
+    await p.waitForSelector(name==='forecast'?'#forecast-map[data-product=track][data-members="50"]':name==='warm-core'?'.scan-stage canvas[data-product=atms]':'.scan-stage canvas[data-render]');
     if(name==='incline'){
       const sound=await p.evaluate(async()=>{
         const bytes=await (await fetch('thunder.wav')).arrayBuffer();
@@ -48,7 +49,7 @@ try{
     await p.click('#studio-close');
   }
   assert.deepEqual(errors,[]);
-  console.log('PASS extracted ZIP, offline reload, advancing atmosphere, ATMS, 2.5D and audio decoding',state);
+  console.log('PASS extracted ZIP, offline reload, advancing atmosphere, ATMS, 50-member forecast, 2.5D and audio decoding',state);
 }finally{
   await b?.close();
   if(server&&server.exitCode===null)server.kill();

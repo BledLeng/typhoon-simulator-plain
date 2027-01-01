@@ -1,3 +1,4 @@
+import choose from './choose.cjs';
 import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -42,6 +43,7 @@ async function check(width,height,mobile){
     if(name==='amsu')assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2160,2664]);
   };
   try{
+    await (await import('./install-test-plugins.cjs')).default(p);
     await p.goto(url+'?lang=zh&case=pacific');
     await p.waitForFunction(()=>Number(document.querySelector('#map').dataset.simulationHours)>2.3);
     await button('#find');await p.locator('#matches button').filter({hasText:'01W'}).first().click();
@@ -62,7 +64,7 @@ async function check(width,height,mobile){
     const exposure=()=>+document.querySelector('.scan-stage canvas').dataset.hour;
     const latest=await p.evaluate(exposure);
     assert.ok(Number(await p.getAttribute('#scan-index','max'))>1);
-    await p.selectOption('#scan-rate','2');
+    await choose(p,'#scan-rate','2');
     await button('#scan-play');
     await p.waitForFunction(h=>+document.querySelector('.scan-stage canvas').dataset.hour<h,latest);
     const first=await p.evaluate(exposure);
@@ -96,7 +98,7 @@ async function check(width,height,mobile){
     await button('.slant-expand');await p.waitForTimeout(390);await shot('expanded');
     if(mobile)assert.ok((await canvas.boundingBox()).height>box.height*1.6);
     assert.ok(await p.isVisible('#scan-play'));
-    await p.selectOption('#scan-rate','4');
+    await choose(p,'#scan-rate','4');
     await button('#scan-play');
     await p.waitForFunction(()=>document.querySelector('#scan-index').value===document.querySelector('#scan-index').max);
     await p.waitForFunction(()=>document.querySelector('#scan-index').value==='0');

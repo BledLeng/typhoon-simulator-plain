@@ -1,3 +1,4 @@
+import choose from './choose.cjs';
 import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -18,20 +19,24 @@ try{
   await p.waitForFunction(()=>Number(document.querySelector('#map').dataset.cloudWorkerFrames)>0);
   assert.equal(Number(await hours()),0);
   await click('manage-mods');
+  assert.equal(await p.locator('.mod-row').count(),0);
+  await p.setInputFiles('#mod-file',['satellite','warm-core','forecast'].map(name=>new URL('../plugins/official-'+name+'.tmod',import.meta.url).pathname));
+  await p.waitForSelector('.mod-row:nth-of-type(4)');
+  assert.equal(await p.locator('.mod-row').count(),3);
   await p.click('.remove');await p.click('.remove');
   await p.reload();await click('manage-mods');
-  assert.equal(await p.locator('.mod-row').count(),1);
+  assert.equal(await p.locator('.mod-row').count(),2);
   await click('studio-close');
   const add=async file=>{const chooser=p.waitForEvent('filechooser');await click('add-mod');await (await chooser).setFiles(file)};
   await add({name:'bad.tmod',mimeType:'application/json',buffer:Buffer.from('{"script":"bad"}')});
   await p.waitForSelector('.home-notice:not(:empty)');
   assert.match(await p.textContent('.home-notice'),/无法/);
-  await add(new URL('../dist/official-satellite.tmod',import.meta.url).pathname);
+  await add(new URL('../plugins/official-satellite.tmod',import.meta.url).pathname);
   await p.waitForFunction(()=>document.querySelector('.home-notice').textContent.includes('已添加'));
   await click('play-game');
   await p.waitForFunction(()=>Number(document.querySelector('#map').dataset.simulationHours)>0);
   await click('open-home');await click('manage-mods');
-  assert.equal(await p.locator('.mod-row').count(),2);
+  assert.equal(await p.locator('.mod-row').count(),3);
   console.log('PASS lobby, remove, invalid import, reinstall and resume');
   await p.goto(origin+'?lang=zh&case=pacific');
   await p.waitForFunction(()=>Number(document.querySelector('#map').dataset.simulationHours)>2.1);
@@ -89,7 +94,7 @@ try{
     console.log('Product',k,stats);
   }
   await p.locator('.choices button').nth(1).click();
-  await p.selectOption('#obs-rate','12');
+  await choose(p,'#obs-rate','12');
   await click('obs-play');await delay(340);await click('obs-play');
   const fingerprint=()=>p.locator('.plate-preview canvas').evaluate(c=>c.toDataURL());
   const preview=await fingerprint();
@@ -110,7 +115,7 @@ try{
   await click('pause');await delay(350);const before=await hours();
   await p.setViewportSize({width:390,height:844});
   await p.click('#storm-mods button');await p.click('#studio.plugin-picker [data-engine="satellite"]');await p.waitForSelector('#obs-rate');
-  assert.equal(await p.inputValue('#obs-rate'),'12');
+  assert.equal(await p.locator('#obs-rate').evaluate(b=>b.value),'12');
   if(process.env.EXAMPLES){
     await p.waitForTimeout(430);
     await p.screenshot({path:process.env.EXAMPLES+'/mobile.jpg'});

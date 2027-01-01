@@ -1,0 +1,158 @@
+:is(#ranking-mode,#search-scopes) {position:relative}
+:is(#ranking-mode,#search-scopes) button {touch-action:pan-y}
+#ranking-mode.segmented [aria-pressed=true],
+#search #search-scopes.segmented [aria-pressed=true] {background:transparent;box-shadow:none}
+#search-scopes .segment-fill {background:var(--action)}
+/* Direct manipulation follows the finger, but slot width eases separately.
+   The percentages here refer to the actual in-flight width of the pill. */
+.segmented[data-sliding]:not(.relayout)>.segment-fill {
+  transform:translate(clamp(var(--slide-start),calc(var(--slide-anchor) - 50%),calc(var(--slide-end) - 100%)),var(--sy));
+  transition:none
+}
+@media (prefers-reduced-motion:no-preference) {
+  .segmented[data-sliding]:not(.relayout)>.segment-fill {transition:width .20s cubic-bezier(.22,.06,.2,1)}
+}
+:root dialog:is(.task-sheet,#studio,#ranking-panel,#search)[data-dock] {
+  --dock-space:calc(100dvh - var(--dock-edge) - var(--bottom));
+  position:fixed;margin:0;inset:max(var(--top),var(--dock-edge)) auto auto
+    clamp(var(--left),var(--dock-x),100vw - var(--right) - var(--dock-width));
+  min-height:0;max-height:var(--dock-space)
+}
+:root dialog:is(.task-sheet,#studio,#ranking-panel,#search)[data-dock=above] {
+  top:auto;bottom:max(var(--bottom),var(--dock-edge));
+  --dock-space:calc(100dvh - var(--dock-edge) - var(--top))
+}
+#ranking-panel[data-dock] .ranking-content {max-height:var(--dock-space)}
+#search[open] {display:flex;flex-direction:column}
+#search[open] :is(form,nav) {flex:none}
+:root dialog#search[open][data-dock=below] {
+  --dock-space:calc(100dvh - var(--dock-edge) - max(var(--bottom),var(--inset-ime,0px)));
+}
+#search[open] #matches {min-height:0}
+@media(max-width:760px) and (min-height:591px) {
+  #search[open]:not([data-dock]) {
+    --panel-top:calc(var(--top) + var(--tool) + 8px);
+    inset:var(--panel-top) 0 auto;margin:0 auto;
+    max-height:calc(100dvh - var(--panel-top) - max(var(--bottom),var(--inset-ime,0px)))
+  }
+}
+/* The absolute point can lie well outside the final surface. Placement
+   and touch drag use translate; the reveal is a single uniform scale. */
+/* Unfold the real rail. The time and playback controls never scale and
+   the dial, map tools and legend all follow the same moving edge. */
+.simulation-clock {align-content:flex-start;overflow:clip}
+@media(max-height:590px) and (min-width:540px){
+  :root:not([data-sidebar]) #schedule {overflow:clip}
+  :root:not([data-sidebar]) #schedule .ticks {margin-inline:18px}
+  :root:not([data-sidebar]) #schedule .hours {margin-inline:10px}
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  :root {
+    --arrive:cubic-bezier(.21,.74,.20,1.018);
+    --focus-in:blur(12px);--focus-out:blur(10px);
+    --depart:cubic-bezier(.35,.08,.47,1);
+    --rest:scale(0);
+    --enter-time:382ms;--exit-time:236ms;
+    --resolve:242ms;--defocus:165ms;
+    --unfold:295ms cubic-bezier(.26,.68,.15,1);
+    --fold:218ms cubic-bezier(.34,.08,.42,1);
+  }
+  @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){
+    :root{--focus-in:none;--focus-out:none}
+  }
+  .map-tools,#satellite-scale {transition:bottom var(--unfold)}
+  .map-shell:has(#schedule[hidden]) :is(.map-tools,#satellite-scale,.simulation-clock) {--unfold:var(--fold)}
+  #navigator,#watch-strip {transition:transform var(--unfold),opacity .18s var(--arrive)}
+  #navigator {--slide:translateX(-100%)}
+  #watch-strip {--slide:translateY(-10px)}
+  :is(#navigator,#watch-strip)[data-leaving] {
+    transform:var(--slide);opacity:0;pointer-events:none;
+    transition:transform .21s var(--depart),opacity .18s ease-in
+  }
+  @starting-style {
+    :root:not([data-launch]):not(:has(#home[open])) :is(#navigator,#watch-strip):not([hidden]) {
+      transform:var(--slide);opacity:0
+    }
+  }
+  .simulation-clock #schedule {
+    transition:height var(--unfold),margin-top var(--unfold),opacity .17s ease .06s,
+      display var(--unfold) allow-discrete
+  }
+  .simulation-clock #schedule[hidden] {
+    height:0;margin-top:0;opacity:0;pointer-events:none;transition-delay:0s
+  }
+  @starting-style {
+    .simulation-clock #schedule:not([hidden]) {height:0;margin-top:0;opacity:0}
+  }
+  @media (max-height:590px) and (min-width:540px) {
+    :root:not([data-sidebar]) .simulation-clock[data-unfolding] {transition:width var(--unfold)}
+    :root:not([data-sidebar]) #schedule {height:44px}
+  }
+  #layer-menu,#spawn-menu,.share-menu,#home-options,.game-menu {
+    --enter-time:318ms;--exit-time:200ms;--resolve:211ms;--defocus:141ms;
+  }
+  :is(.task-sheet,#studio,#search,#ranking-panel,#environment-editor,#environment-panel,
+      #layer-menu,#spawn-menu,.share-menu,#home-options,.game-menu) {
+    transition-property:transform,translate,opacity,filter,display,overlay;
+    transition-duration:var(--enter-time),var(--enter-time),155ms,var(--resolve),0s,0s;
+    transition-timing-function:var(--arrive),var(--arrive),ease-out,cubic-bezier(.3,.05,.28,1),linear,linear;
+    transition-behavior:allow-discrete;
+  }
+  :is(.task-sheet,#studio,#search,#ranking-panel,.game-menu)[data-leaving],
+  :is(#environment-editor,#environment-panel,#layer-menu,#spawn-menu)[hidden],
+  :is(.share-menu,#home-options):not(:popover-open) {
+    pointer-events:none;opacity:0;filter:var(--focus-out);transform:var(--rest);
+    transition-duration:var(--exit-time),var(--exit-time),var(--exit-time),var(--defocus),var(--exit-time),var(--exit-time);
+    transition-timing-function:var(--depart),var(--depart),cubic-bezier(.52,0,.77,.48),ease-in-out,linear,linear;
+  }
+  :is(.task-sheet,#studio,#search,#ranking-panel)::backdrop {
+    transition:opacity .19s var(--arrive)
+  }
+  :is(.task-sheet,#studio,#search,#ranking-panel)[data-leaving]::backdrop {
+    opacity:0;transition:opacity var(--exit-time) var(--depart)
+  }
+  @starting-style {
+    :is(.task-sheet,#studio,#search,#ranking-panel)[open],
+    :is(#environment-editor,#environment-panel,#layer-menu,#spawn-menu):not([hidden]),
+    :is(.share-menu,#home-options,.game-menu):popover-open {
+      opacity:0;filter:var(--focus-in);transform:var(--rest)
+    }
+    :is(.task-sheet,#studio,#search,#ranking-panel)[open]::backdrop {opacity:0}
+  }
+  /* The studio is reused when going from the instrument picker to
+     a product. Seed the next surface without closing its modal backdrop. */
+  #studio[data-seed] {
+    transition:none;transform:var(--rest);opacity:0;filter:var(--focus-in)
+  }
+  :is(.task-sheet,#studio,#environment-editor).pulling {transition-duration:var(--enter-time),0s,155ms,var(--resolve),0s,0s}
+  @keyframes appear {from {opacity:0}}
+  /* Collapse the flexible track instead of scaling its contents. */
+  .inspector-content {transition:grid-template-rows var(--unfold)}
+  .inspector-content:has(#storm-details[hidden]) {--details:0fr;--unfold:var(--fold)}
+  .setting [id^=adjust-] {
+    display:grid;grid-template-rows:minmax(0,1fr);overflow:clip;
+    transition:grid-template-rows var(--unfold),opacity .16s ease,display var(--unfold) allow-discrete
+  }
+  .setting [id^=adjust-]>.range-slot {min-height:0}
+  #storm-details {transition:opacity .16s ease,display var(--unfold) allow-discrete}
+  .setting [id^=adjust-][hidden],#storm-details[hidden] {
+    --unfold:var(--fold);grid-template-rows:minmax(0,0fr);opacity:0;pointer-events:none
+  }
+  @starting-style {
+    .setting [id^=adjust-]:not([hidden]),#storm-details:not([hidden]) {
+      grid-template-rows:minmax(0,0fr);opacity:0
+    }
+  }
+  #search-scopes:not([hidden]),#manual-values:not([hidden]),
+  #studio :is(.mod-tools,#save-run):not([hidden]),.option-command:not([hidden]) {
+    animation:appear .16s var(--settle)
+  }
+  .heading-disclosure svg,.option-title svg,#search-source svg,#layer-toggle svg:last-child,#expand-storm svg {
+    transition:transform .21s var(--settle)
+  }
+  #layer-toggle[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
+  :is(.heading-disclosure,.option-title,#search-source,#layer-toggle,#expand-storm)[aria-expanded=false] svg:last-child {
+    transition:transform .17s var(--depart)
+  }
+}

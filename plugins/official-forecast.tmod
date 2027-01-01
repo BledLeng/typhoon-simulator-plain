@@ -1,0 +1,9 @@
+{
+  "format": "circling.tmod",
+  "version": 1,
+  "id": "circling.forecast",
+  "name": "预测分析",
+  "nameEn": "Forecast analysis",
+  "engine": "forecast",
+  "products": ["track", "members", "passage"]
+}

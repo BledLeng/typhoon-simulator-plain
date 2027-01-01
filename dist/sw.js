@@ -1,22 +1,24 @@
 // Only this distribution's immutable paths are eligible. Check the live
 // server first so edits on the local development port are visible on reload.
-const cacheName = 'circling-atlas-49';
+const cacheName = 'circling-atlas-64';
 const paths = new Set([
+  "forecast.js","forecast-worker.js","forecast-analysis.js","forecast-chart.js","forecast-members.js","forecast.css",
+  "game-menu.js", "game-menu.css", "relief-history.js",
   "ace.js", "ace-view.js", "basin-labels.js",
   "preferences.js", "workspace.js", "workspace.css", "agency.js", "desk.js",
   "app.js", "device.js", "touch.css", "instruments.css",
   "corners.js", "uikit-g2.js",
   "surface-normals.generated.js", "polar-ice.generated.js", "sea-ice.js", "weather-scales.js",
   "wind-field.js", "wind-view.js", "event-composer.js", "events.css",
-  "interaction.js","interaction.css","plate-viewer.js",
-  "observatory.js", "column-reader.js", "warm-core.js", "sounder-chart.js", "official-warm-core.tmod",
+  "interaction.js","control-tracking.js","interaction.css","motion.js","motion.css","plate-viewer.js",
+  "observatory.js", "column-reader.js", "warm-core.js", "sounder-chart.js",
   "incline.js", "slant-render.js", "thunder.js", "thunder.wav",
-  "studio.js", "coffee.js", "studio.css", "orbit.js", "orbit.webp", "earth.webp", "official-satellite.tmod",
+  "studio.js", "coffee.js", "studio.css", "orbit.js", "orbit.webp", "earth.webp",
   "observation-time.js", "infrared-archive.js", "thermal-view.js",
   "field-checkpoint.js", "saves.js", "save-store.js",
-  "cloud-archive.js", "mods.js", "plates.js", "loop-png.js", "plate-observer.generated.js",
+  "cloud-archive.js", "mods.js", "mod-program.js", "mod-view.js", "mod-view.css", "plates.js", "loop-png.js", "plate-observer.generated.js",
   "app.webmanifest",
-  "atlas.js",
+  "atlas.js", "cities.js", "places.generated.js",
   "storm-history.js",
   "basin-climate.js",
   "calendar.js",

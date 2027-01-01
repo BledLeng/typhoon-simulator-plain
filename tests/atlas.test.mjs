@@ -66,7 +66,9 @@ test('Escape releases steering with an open inspector, settings, menu or ranking
       ranking:{open:overlay==='ranking',close:()=>closed.push('ranking')},
       ...Object.fromEntries(['layerMenu','menu'].map(k=>[k,{isOpen:overlay===k,close:()=>closed.push(k)}])),
     });
-    page.handleKeyDown({key:'Escape'});
+    let consumed=false;
+    page.handleKeyDown({key:'Escape',preventDefault(){consumed=true}});
+    assert.ok(consumed);
     assert.equal(sim.selectedId,null);
     assert.equal(sim.heading,null);
     assert.deepEqual(closed,[overlay]);

@@ -1,3 +1,4 @@
+import choose from './choose.cjs';
 // An isolated browser profile. Optional stage timers are inserted into the
 // worker response for this run ONLY, never into production JS or saved games.
 import {createRequire} from 'node:module';
@@ -105,8 +106,7 @@ try {
     await page.locator('#layer-toggle').click();
     await page.locator('[data-layer="'+LAYER+'"]').click();
   }
-  assert.ok(await page.locator('#time-rate option[value="'+RATE+'"]').count(),'Unknown RATE');
-  await page.selectOption('#time-rate',String(RATE));
+  await choose(page,'#time-rate',String(RATE));
   await page.waitForFunction(({n,l})=>window.probe.samples.filter(s=>s.layer===l).length>=n,{n:+STEPS+3,l:LAYER});
   await page.locator('#pause').click();
   Object.assign(raw,await page.evaluate(()=>{

@@ -1,0 +1,10 @@
+{
+  "format":"circling.tmod","version":2,"id":"examples.watch-zone","revision":1,
+  "name":"太平洋观察区", "nameEn":"Pacific watch area","engine":"overlay",
+  "author":"Circling examples",
+  "features":[
+    {"type":"point","label":"巴士海峡","labelEn":"Bashi Channel","points":[[121.85,20.75]],"color":"#fc952a"},
+    {"type":"polygon","label":"观察区","labelEn":"Watch area","points":[[127,24],[146,24],[146,11],[127,11]],"color":"#32baf9","width":1.5,"opacity":0.9},
+    {"type":"line","label":"跨日界线示例","labelEn":"Date line crossing","points":[[173,16],[179,16],[-174,19]],"color":"#ffd252","width":2.5}
+  ]
+}

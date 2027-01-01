@@ -85,20 +85,20 @@ body { -webkit-user-select:none; user-select:none; }
 .rates { position:relative; color:var(--accent); border-radius:22px; background:var(--well); }
 .rates svg { position:absolute; top:50%; translate:0 -50%; right:9px; pointer-events:none; height:15px; width:15px; }
 #time-rate { appearance:none; font:600 13px system-ui; padding:0 28px 0 13px; height:38px; border:0; background:transparent; color:inherit; cursor:pointer; }
-.timeline {--progress:0%;position:relative;width:clamp(236px,31vw,494px);padding:0 9px;height:44px}
+.timeline {--time-thumb:28px;--progress:0%;position:relative;width:clamp(236px,31vw,494px);padding:0 calc(var(--time-thumb) / 2);height:44px}
 .ticks {position:relative;margin:10px 0 8px;height:4px}
 .ticks::before {content:"";position:absolute;inset:0;border-radius:4px;clip-path:var(--tick-shape);
   background:linear-gradient(90deg,var(--action) var(--progress),var(--line) var(--progress))}
 /* Both edges use one radial origin. No separately snapped dot or offset shadow. */
-.ticks i {position:absolute;width:18px;height:18px;left:var(--progress);top:50%;translate:-50% -50%;
-  border-radius:50%;background:radial-gradient(circle at center,var(--action) 0 5.6px,#fff 6.2px 8.5px,transparent 9px);
-  z-index:1;box-shadow:0 0 5px #032b5b44}
+.ticks i {position:absolute;width:var(--time-thumb);height:18px;left:var(--progress);top:50%;translate:-50% -50%;
+  border-radius:999px;background:radial-gradient(circle at center,var(--action) 0 5.3px,#fff 5.9px);
+  z-index:1;box-shadow:inset 0 0 0 1px #405e82a6,0 0 5px #032b5b44}
 .ticks .target {position:absolute;top:-4px;left:var(--target);margin-left:-1px;height:12px;width:2px;background:var(--accent)}
 .hours {display:flex;justify-content:space-between;margin-inline:-7px;font-size:11px;color:var(--muted)}
 .hours span {text-align:center;width:14px}
 #day-time {position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;opacity:0;z-index:2;touch-action:none;cursor:ew-resize}
-#day-time::-webkit-slider-thumb {width:18px;height:18px}
-#day-time::-moz-range-thumb {width:18px;height:18px}
+#day-time::-webkit-slider-thumb {width:var(--time-thumb);height:18px}
+#day-time::-moz-range-thumb {width:var(--time-thumb);height:18px}
 .timeline:has(:focus-visible) .ticks {outline:2px solid var(--accent);outline-offset:6px}
 .clock-info {display:grid;align-items:center;grid-template-columns:minmax(0,1fr);width:102px;min-width:0;min-height:45px}
 .clock-info small span {overflow:hidden;text-overflow:ellipsis}
@@ -159,9 +159,6 @@ body { -webkit-user-select:none; user-select:none; }
 #satellite-scale[data-precip] strong { left:3%; }
 #satellite-scale[data-precip] small { left:19%; right:26%; }
 #satellite-scale[data-precip]::after { content:attr(data-snow); left:80%; width:20%; text-align:center; }
-@media (min-width:1111px) and (max-width:1540px) {
-  #satellite-scale[data-precip] { bottom:calc(var(--bottom) + 112px); }
-}
 #rain-probe {
   position:absolute; top:0; left:0; background:var(--popover); color:var(--label); border:var(--rim-width) solid var(--rim);
   box-shadow:0 2px 10px #0d213437; text-align:center; pointer-events:none; border-radius:12px;

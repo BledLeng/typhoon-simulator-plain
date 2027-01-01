@@ -1,3 +1,4 @@
+import {setChoices} from './game-menu.js';
 import {say} from './i18n.js';
 import {segments} from './interaction.js';
 import {bindViewer} from './plate-viewer.js';
@@ -59,12 +60,12 @@ function scanView({mod,signal,controls,stage,canvas}){
   },name:()=>sensor,flush:()=>{if(token)draw()}};
 }
 
-function playback({stage,slot,slider,signal,renderer,select}){
-  const toggle=el('button'),rate=el('select'),last=Number(slider.max);
+function playback({frames,stage,slot,slider,signal,renderer,select}){
+  const toggle=el('button'),rate=el('button'),last=Number(slider.max);
   toggle.type='button';toggle.id='scan-play';toggle.setAttribute('aria-controls',slider.id);
   toggle.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5Q7 3 9 4.3L21 11Q22 12 21 13L9 19.7Q7 21 7 18.5Z"/><path d="M8 6v12m8-12v12" stroke="currentColor" stroke-linecap="round" stroke-width="4.5"/></svg>';
   rate.id='scan-rate';rate.ariaLabel=say('回放速度','Playback speed');
-  for(const n of [.5,1,2,4])rate.add(new Option(n+'×',n,false,n===1));
+  setChoices(rate,[.5,1,2,4].map(n=>[n,n+'×']),1);
   slot.prepend(toggle);slot.append(rate,stage.querySelector('.slant-expand'));
   slot.className='slant-playback';stage.append(slot);
   let playing=false,position=slider.valueAsNumber,previous,hold=0;
@@ -76,17 +77,19 @@ function playback({stage,slot,slider,signal,renderer,select}){
   function advance(now,software){
     if(previous==null){previous=now;return}
     const elapsed=now-previous;
-    if(elapsed<(software?90:32))return;
+    if(elapsed<(software?40:15))return;
     previous=now;
     if(position>=last){
       hold+=elapsed;
       if(hold>=700){hold=0;show(0)}
       return;
     }
-    // One saved scan per half second at 1×. Never skip an original
-    // exposure, even with a slow software renderer or a busy GPU.
+    // 1× is one model hour per second regardless of archive thinning.
+    // Land on each real exposure. A multi-day hole is a cut, not a hold.
     const next=Math.floor(position)+1;
-    const step=Math.min(elapsed,250)*rate.value/500;
+    const gap=frames[next].hour-frames[next-1].hour;
+    if(!(gap>0&&gap<=12.00001)){show(next);return}
+    const step=Math.min(elapsed,100)*Number(rate.value)/(1000*gap);
     show(Math.min(next,position+step));
   }
   function setPlaying(on){
@@ -137,7 +140,7 @@ export async function observe({mod,frames,index,body,signal,share,actions,slider
   if(frames.length>1)slot.append(slider);
   controls.append(slot);
   const read=warm?i=>frames[i]:reliefTimeline(frames);
-  const stop=!warm&&frames.length>1?playback({stage,slot,slider,signal,renderer,select}):()=>{};
+  const stop=!warm&&frames.length>1?playback({frames,stage,slot,slider,signal,renderer,select}):()=>{};
   const sync=sliders(grid,signal);
   let frame;
   function select(){
@@ -174,5 +177,5 @@ export async function observe({mod,frames,index,body,signal,share,actions,slider
   };
   msg(warm?say('模拟微波探测 · 风压来自模型，非卫星实测。','Simulated microwave sounding. Wind and pressure are model values.')
     :frames.length===1?say('仅有一帧观测，暂无法回放。','Only one observation; playback needs at least two.')
-    :say('根据观测云层重建，非三维实测。','Relief from simulated cloud columns, not a 3D measurement.'));
+    :say(frames.length+' 帧观测 · 1× 每秒回放 1 小时 · 模拟云层重建',frames.length+' observations · 1× = 1 h/s · Simulated cloud relief'));
 }

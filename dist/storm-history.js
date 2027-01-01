@@ -1,3 +1,4 @@
+import {pointOf} from './motion.js';
 import {project} from './map-math.js';
 import {say,t} from './i18n.js';
 import {listSaves,readSave} from './save-store.js';
@@ -40,7 +41,7 @@ export function historySearch(weather,dialog,query,list,results){
   }
   source.onclick=()=>reveal(tabs.hidden);
   function refresh(){
-    for(const el of tabs.children){
+    for(const el of tabs.querySelectorAll('button[data-scope]')){
       el.textContent=el.dataset.scope==='all'?say('全部','All'):
         el.dataset.scope==='run'?say('本局历史','This run'):say('存档','Saves');
       el.setAttribute('aria-pressed',String(el.dataset.scope===scope));
@@ -90,7 +91,7 @@ export function historySearch(weather,dialog,query,list,results){
         el.dataset.result=`past:${slot?.id||'run'}:${id}`;
         el.className='history-result';name.textContent=title;sub.textContent=text;
         name.append(sub);el.append(name,wind+' kt');
-        el.onclick=()=>{dialog.close();weather.studio.openTrack(id,slot)};
+        el.onclick=()=>{const origin=pointOf(el);dialog.close();weather.studio.openTrack(id,slot,origin)};
         list.append(el);
       };
       if(scope!=='saves')for(const row of indexStorms({completed:weather.sim.completed,systems:[]}))add(row);

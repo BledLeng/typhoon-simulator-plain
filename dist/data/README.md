@@ -1,5 +1,9 @@
 # 地图底板数据
 
+## 城市与城镇 / Cities
+
+`../places.generated.js`: [Natural Earth · Populated Places 1:10m](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/), v5.1.2, public domain. Run `node tools/build-places.mjs` from the repository root to regenerate the offline index. 地名仅用于定位，不代表行政区边界。
+
 ## 使用的文件
 
 `ne_50m_land.geojson` 是网站运行时使用的真实陆地面数据：

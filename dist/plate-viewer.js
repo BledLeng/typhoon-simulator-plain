@@ -40,7 +40,7 @@ export function bindViewer(trigger,canvas,stop,signal,readCaption){
       modal.classList.toggle('show-caption',z===1&&sh-h>230);
       scale.ariaLabel=z>1?say('适合屏幕','Fit image'):say('放大','Zoom in');
       scale.classList.toggle('expanded',z>1);
-      if(ease&&motion)animate(from,pose(),240);
+      if(ease&&motion)animate(from,pose(),240,z===1);
     }
     function fit(){
       if(closing)return;
@@ -56,9 +56,10 @@ export function bindViewer(trigger,canvas,stop,signal,readCaption){
       const b=trigger.getBoundingClientRect(),s=Math.min(b.width/w,b.height/h);
       return `translate3d(${b.x+(b.width-sw)/2}px,${b.y+(b.height-sh)/2}px,0) scale(${s})`;
     }
-    function animate(a,b,duration){
+    function animate(a,b,duration,returning=false){
       flight?.cancel();
-      return flight=canvas.animate([{transform:a},{transform:b}],{duration,easing:'cubic-bezier(.18,.84,.23,1)',fill:'none'});
+      const easing=returning?'cubic-bezier(.33,.05,.39,1)':'cubic-bezier(.18,.84,.23,1)';
+      return flight=canvas.animate([{transform:a},{transform:b}],{duration,easing});
     }
     function interrupt(){
       if(!flight?.pending&&flight?.playState!=='running')return;
@@ -82,8 +83,8 @@ export function bindViewer(trigger,canvas,stop,signal,readCaption){
       if(closing)return;
       closing=true;
       if(!motion){release();return}
-      const back=animate(getComputedStyle(canvas).transform,thumbnail(),210);
-      modal.animate([{opacity:1},{opacity:0}],{duration:210});
+      const back=animate(getComputedStyle(canvas).transform,thumbnail(),235,true);
+      modal.animate([{opacity:1},{opacity:0}],{duration:235,easing:'ease-in'});
       back.onfinish=release;
     }
     function zoom(value,cx=0,cy=0,dx=0,dy=0,ease=false){

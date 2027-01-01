@@ -2,10 +2,12 @@ import * as studio from './studio.js';
 import {workspace} from './workspace.js';
 import {prefs} from './preferences.js';
 import {bezier} from './interaction.js';
+import {bindControlTracking} from './control-tracking.js';
 const flyEase=bezier(.32,.06,.16,1);
 import {android,connectDevice} from './device.js';
 import {coastTarget,dragVelocity} from './map-math.js';
 import {initLanguage,t,say} from './i18n.js';
+import {visibleCities} from './cities.js';
 import {samplePrecipitation,rateText} from './precipitation.js';
 import {WindTrails} from './wind-view.js';
 import {sampleWind,windBearing} from './wind-field.js';
@@ -22,6 +24,7 @@ const ATLAS_COAST = {coast:'rgba(174,230,222,.55)'};
 import { LandIndex } from './land-index.js';
 
 const canvas = document.querySelector('#map');
+bindControlTracking(document);
 const windTrails=new WindTrails(document.querySelector('#wind-trails'));
 const context = canvas.getContext('2d', { alpha: false });
 const status = document.querySelector('#status');
@@ -29,6 +32,11 @@ const retry = document.querySelector('#retry');
 const zoomIn = document.querySelector('#zoom-in');
 const zoomOut = document.querySelector('#zoom-out');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const touchDisplay = matchMedia('(pointer:coarse)');
+const mobileDisplay = () => !!android || touchDisplay.matches;
+// Cartography is an independent raster. Keep labels and coasts dense while
+// avoiding full 3–4× terrain copies on small screens. DOM/UI DPR is unchanged.
+const mapDensity = () => Math.min(devicePixelRatio || 1, mobileDisplay() ? 2.25 : Infinity);
 const pointers = new Map();
 const labels = [
   ['中国', 112, 35, 'land'], ['日本', 139, 38, 'land'], ['朝鲜半岛', 128, 40, 'land'],
@@ -42,6 +50,10 @@ const labels = [
   ['印 度 洋', 75, -15, 'ocean'], ['南 太 平 洋', -135, -25, 'ocean'], ['地中海', 18, 36, 'small'],
 ];
 let width = 1, height = 1, ratio = 1;
+// Keep the same longitude under the centre of the *usable* map. The
+// underlying canvas remains full bleed, also while dragging the splitter.
+let inset = 0;
+const mapMidX = () => width / 2 + inset;
 let camera = fitRegion(900, 700);
 let homeScale = camera.scale;
 let landPath = null;
@@ -75,6 +87,12 @@ function requestDraw() {
   if (!frame && !document.hidden) frame = requestAnimationFrame(draw);
 }
 
+function connectMap(){
+  const handoff=mapHandoff;
+  mapHandoff=null;
+  handoff?.();
+}
+
 function screenPoint(longitude, latitude, wrap = true) {
   const point = project(longitude, latitude);
   if (wrap) point.x += Math.round((camera.x - point.x) / (Math.PI * 2)) * Math.PI * 2;
@@ -85,26 +103,101 @@ function constrainCamera() {
   camera = constrainView(camera, homeScale, height);
 }
 
-function drawLabels() {
-  const placed = [];
-  for (const [text, longitude, latitude, kind] of labels) {
-    const { x, y } = screenPoint(longitude, latitude);
-    if (x < 32 || x > width - 32 || y < 84 || y > height - 90) continue;
-    const water = kind === 'sea' || kind === 'ocean';
-    const size = kind === 'ocean' ? 14 : kind === 'small' ? 11 : 12;
-    const name = t(text);
-    context.save();
-    context.font = (water?'italic 500 ':'600 ')+size+'px system-ui';
-    context.textAlign = 'center'; context.textBaseline = 'middle';
-    const half = context.measureText(name).width/2 + 7;
-    if (!placed.some(p=>Math.abs(p.x-x)<p.half+half && Math.abs(p.y-y)<20)) {
-      context.lineJoin = 'round'; context.lineWidth = 3;
-      context.strokeStyle = 'rgba(6,22,34,.54)'; context.strokeText(name,x,y);
-      context.fillStyle = water ? '#acd0e3' : '#f3fafb'; context.fillText(name,x,y);
-      placed.push({x,y,half});
+// Rasterize only the small outlined glyph runs. Keying by geographic label
+// keeps the cache bounded across language/DPR switches and camera motion.
+const labelInk = new Map();
+let cityFocus=null,cityLayout,cityKey='';
+function labelSprite(text, kind, name=t(text)) {
+  const old=labelInk.get(text);
+  if(old && old.name===name && old.ratio===ratio)return old;
+  const water=kind==='sea'||kind==='ocean';
+  const size=kind==='ocean'?14:kind==='small'||kind==='city'?11:12;
+  const font=(water?'italic 500 ':'600 ')+size+'px system-ui';
+  const image=document.createElement('canvas'),g=image.getContext('2d');
+  g.font=font;
+  const half=g.measureText(name).width/2+7;
+  image.width=Math.ceil(half*2*ratio);image.height=Math.ceil((size+14)*ratio);
+  g.setTransform(ratio,0,0,ratio,image.width/2,image.height/2);
+  g.font=font;g.textAlign='center';g.textBaseline='middle';g.lineJoin='round';g.lineWidth=3;
+  g.strokeStyle='rgba(6,22,34,.54)';g.strokeText(name,0,0);
+  g.fillStyle=water?'#acd0e3':'#f3fafb';g.fillText(name,0,0);
+  const sprite={name,ratio,image,half};
+  if(labelInk.size>=240)labelInk.delete(labelInk.keys().next().value);
+  labelInk.set(text,sprite);
+  return sprite;
+}
+
+function layoutLabels(){
+  const placed=[];
+  const fits=(x,y,half)=>x>=half+4&&x<width-half-4&&y>64&&y<height-76&&
+    !placed.some(p=>Math.abs(p.x-x)<p.half+half+3&&Math.abs(p.y-y)<21);
+  const placeCity=(city,focus=false)=>{
+    const [zh,en,lon,lat]=city;
+    const {x:px,y:py}=screenPoint(lon,lat);
+    if(px<3||px>width-3||py<58||py>height-57)return;
+    const {image,half}=labelSprite(city,'city',say(zh,en));
+    for(const [x,y] of [[px,py-13],[px,py+13],[px+half+2,py],[px-half-2,py]]){
+      if(!fits(x,y,half)||!fits(px,py,5))continue;
+      placed.push({x,y,image,half,px,py,focus});
+      break;
     }
-    context.restore();
+  };
+  if(cityFocus)placeCity(cityFocus,true);
+  const scale=camera.scale*Math.PI/180;
+  const nw=unproject(camera.x-width/2/camera.scale,camera.y-height/2/camera.scale);
+  const se=unproject(camera.x+width/2/camera.scale,camera.y+height/2/camera.scale);
+  const nearby=visibleCities(nw.longitude,se.longitude,nw.latitude,se.latitude,scale);
+  for(const c of nearby)if(c!==cityFocus&&c[4]===10)placeCity(c);
+  for(const [text,longitude,latitude,kind] of labels){
+    const {x,y}=screenPoint(longitude,latitude);
+    if(x<32||x>width-32||y<84||y>height-90)continue;
+    const {image,half}=labelSprite(text,kind);
+    if(fits(x,y,half))placed.push({x,y,image,half});
   }
+  const cap=Math.min(100,Math.max(12,Math.floor(width*height/17700)));
+  for(const c of nearby){
+    if(placed.length>=cap)break;
+    if(c!==cityFocus&&c[4]>10)placeCity(c);
+  }
+  return placed;
+}
+function drawLabels() {
+  const key=[camera.x,camera.y,camera.scale,width,height,ratio,say('zh','en')].join(':');
+  if(cityKey!==key){cityLayout=layoutLabels();cityKey=key}
+  context.save();
+  context.resetTransform();
+  context.strokeStyle='rgba(255,255,255,.96)';context.lineWidth=1.15*ratio;
+  for(const {x,y,image,px,py,focus} of cityLayout){
+    if(px!==undefined){
+      context.beginPath();
+      context.arc(px*ratio,py*ratio,(focus?3.6:2.15)*ratio,0,Math.PI*2);
+      context.fillStyle=focus?'#007aff':'#143451';
+      context.fill();context.stroke();
+    }
+    context.drawImage(image,Math.round(x*ratio-image.width/2),Math.round(y*ratio-image.height/2));
+  }
+  context.restore();
+}
+
+// Use the display clock for gestures, not for extra atmospheric solves. Only
+// the live weather raster has a budget; a stopped frame uses full detail.
+let lastLive=0,pressure=0,lean=false,settle=0;
+function liveField(time){
+  const p=weather.clouds.presentation,dt=time-lastLive;
+  const running=weather.running, moving=!!(animation||zoomTimer||pointers.size);
+  const phone=mobileDisplay();
+  if(dt>0&&dt<160&&running){
+    pressure=Math.max(0,Math.min(24,pressure+(dt>23?3:dt<18?-1:0)));
+    if(!lean&&pressure>=21){lean=true;settle=time+2600}
+    if(lean&&time>settle&&pressure<3)lean=false;
+  }
+  lastLive=running?time:0;
+  const density=phone&&running?Math.min(lean?1.22:1.55,
+    Math.sqrt((lean?660000:1050000)/(width*height))):2;
+  const next=Math.max(1,density);
+  if(p.displayDpr!==next){p.displayDpr=next;paintedKey=''}
+  // Do not skip a fixed weather tick, a new field, a pause or a camera gesture.
+  p.minFrameMs=phone&&running&&lean&&!moving?1000/60-.8:0;
 }
 
 function draw(time) {
@@ -123,6 +216,7 @@ function draw(time) {
     const se = unproject(camera.x + width / 2 / camera.scale, camera.y + height / 2 / camera.scale);
     weather.clouds.view = { west: nw.longitude, east: se.longitude, north: nw.latitude, south: se.latitude };
   }
+  if(weather)liveField(time);
   weather?.update(time);
   if(weather){studio.refreshGlobe();weather.editor.events.move()}
   windTrails.draw(time,prefs.particles&&weather?.clouds.layer==='wind'?weather.clouds.wind:null,camera,width,height,
@@ -137,7 +231,7 @@ function draw(time) {
   const picking=events?.picking;
   const footprint=picking ? events.type+':'+events.$('#event-radius').value :
     events?.editor.isOpen&&!events.page.hidden?'events':'';
-  const currentPaintKey = `${currentTerrainKey}:${weatherKey}:${weather?.sim.env.revision}:${weather?.sim.advisoryRevision}:${footprint}`;
+  const currentPaintKey = `${studio.forecastRevision}:${currentTerrainKey}:${weatherKey}:${weather?.sim.env.revision}:${weather?.sim.advisoryRevision}:${footprint}`;
   if (paintedKey === currentPaintKey) {
     if (animation || weather?.running || weather?.clouds.presentation.active) requestDraw();
     return;
@@ -167,13 +261,9 @@ function draw(time) {
   if (zoomIn.disabled !== atMaximum) zoomIn.disabled = atMaximum;
   canvas.dataset.mapRenderMs = String(performance.now() - renderStarted);
   canvas.dataset.terrainBuilds = String(terrain.builds);
-  if(mapHandoff){
-    // A decoded coastline is not a rendered map. Hand off only after the
-    // frame we will actually sample during the unroll has been drawn.
-    const handoff=mapHandoff;
-    mapHandoff=null;
-    handoff();
-  }
+  // The projection needs a painted map. A hidden window has no projection
+  // or display clock, but its native commands must still be able to finish.
+  if(mapHandoff)connectMap();
   if (animation || weather?.running || weather?.clouds.presentation.active) requestDraw();
 }
 
@@ -181,6 +271,7 @@ function drawCartography() {
   const product = weather?.clouds.lastLayer || 'cloud';
   const coast = product==='precipitation'?RAIN_COAST:product.startsWith('ir-') || product === 'infrared' ? EXPORT_COAST : ATLAS_COAST;
   if (loaded) mapCoasts.draw(context, camera, width, height, ratio, landPath, coastPath, coast,null,!!zoomTimer);
+  studio.drawForecast(context,camera,width,height);
   if (weather?.clouds.hideInfo) return;
   if (loaded) drawLabels();
 }
@@ -204,19 +295,31 @@ function changeZoom(factor, x = width / 2, y = height / 2, animate = false) {
 function resize() {
   const box = canvas.getBoundingClientRect();
   const firstLayout = width === 1;
+  const nextInset = workspace.centerOffset();
   // Both the window and the ResizeObserver can deliver the same size.
   // Setting either canvas dimension clears it, even while paused.
-  if (!firstLayout && width === box.width && height === box.height && ratio === (window.devicePixelRatio || 1)) return;
+  if (!firstLayout && width === box.width && height === box.height && ratio === mapDensity()) {
+    if (nextInset === inset) return;
+    camera.x += (inset - nextInset) / camera.scale;
+    inset = nextInset;
+    animation = null;
+    weather?.layerMenu?.close();
+    requestDraw();
+    return;
+  }
   paintedKey = '';
+  const focus = camera.x + inset / camera.scale;
+  inset = nextInset;
   const relativeZoom = camera.scale / homeScale;
   width = Math.max(1, box.width); height = Math.max(1, box.height);
-  ratio = window.devicePixelRatio || 1;
+  ratio = mapDensity();
   canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
   const fit = fitRegion(width, height);
   homeScale = Math.max(fit.scale, height / (project(0, -85).y - project(0, 85).y));
-  if (firstLayout) camera = { ...project(131,21), scale: Math.max(width/1.42,height/1.02) };
-  else if (relativeZoom < 1.01) camera = fit;
-  else camera.scale = homeScale * relativeZoom;
+  if (firstLayout) camera = { ...project(131,21), scale: Math.max((width - 2 * inset)/1.42,height/1.02) };
+  else if (relativeZoom < 1.01) camera = {...fit,scale:homeScale};
+  else camera = {...camera,x:focus,scale:homeScale * relativeZoom};
+  camera.x -= inset / camera.scale;
   animation = null; cancelGesture();
   weather?.menu?.close();
   weather?.layerMenu?.close();
@@ -261,7 +364,11 @@ function probeMap(){
   return clouds?.wind??clouds?.rain??clouds?.winter??clouds?.scalar;
 }
 const layerProbe=document.querySelector('#rain-probe');
-let probePointer=null;
+let probePointer=null,probeWidth=0,probeViewport=0,probeTransform='';
+new ResizeObserver(([entry])=>{
+  const actual=entry?.borderBoxSize?.[0]?.inlineSize;
+  if(actual)probeWidth=actual;
+}).observe(layerProbe);
 function clearLayerProbe(){
   probePointer=null;layerProbe.hidden=true;
 }
@@ -310,9 +417,17 @@ function showLayerProbe(){
   }
   const {x,y}=probePointer;
   const text=probeText(map,clouds.layer,worldAt(camera,width,height,x,y));
-  if(layerProbe.textContent!==text)layerProbe.textContent=text;
-  layerProbe.style.transform='translate('+clamp(x,94,width-94)+'px,'+(y<80?y+23:y-16)+'px) translate(-50%,'+(y<80?'0':'-100%')+')';
-  layerProbe.hidden=false;
+  if(layerProbe.textContent!==text){layerProbe.textContent=text;probeWidth=0}
+  if(layerProbe.hidden){layerProbe.hidden=false;probeWidth=0}
+  const flip=y<80;
+  layerProbe.toggleAttribute('data-up',flip);
+  if(!probeWidth||probeViewport!==width){
+    probeViewport=width;
+    probeWidth=layerProbe.offsetWidth;
+  }
+  const margin=Math.min(width/2,probeWidth/2+5);
+  const at='translate('+clamp(x,margin,width-margin)+'px,'+(flip?y+12:y-12)+'px) translate(-50%,'+(flip?'0':'-100%')+')';
+  if(probeTransform!==at){probeTransform=at;layerProbe.style.transform=at}
 }
 canvas.addEventListener('pointerleave',clearLayerProbe);
 canvas.addEventListener('pointerdown', event => {
@@ -421,14 +536,19 @@ canvas.addEventListener('keydown', event => {
     camera.x += deltas[event.key][0] / camera.scale;
     camera.y += deltas[event.key][1] / camera.scale;
     constrainCamera(); requestDraw();
-  } else if (event.key === '+' || event.key === '=') { event.preventDefault(); changeZoom(1.5, width / 2, height / 2, true); }
-  else if (event.key === '-') { event.preventDefault(); changeZoom(1 / 1.5, width / 2, height / 2, true); }
+  } else if (event.key === '+' || event.key === '=') { event.preventDefault(); changeZoom(1.5, mapMidX(), height / 2, true); }
+  else if (event.key === '-') { event.preventDefault(); changeZoom(1 / 1.5, mapMidX(), height / 2, true); }
   else if (event.key === 'Home') { event.preventDefault(); resetView(); }
-  else if (event.key === 'Enter') { event.preventDefault(); weather?.tap({ x: width / 2, y: height / 2 }); }
+  else if (event.key === 'Enter') { event.preventDefault(); weather?.tap({ x: mapMidX(), y: height / 2 }); }
 });
-function resetView() { weather?.pan(); animateTo(fitRegion(width, height, REGION)); }
-zoomIn.addEventListener('click', () => changeZoom(1.5, width / 2, height / 2, true));
-zoomOut.addEventListener('click', () => changeZoom(1 / 1.5, width / 2, height / 2, true));
+function resetView() {
+  weather?.pan();
+  const fit=fitRegion(width,height,REGION);
+  fit.x-=inset/Math.max(fit.scale,homeScale);
+  animateTo(fit);
+}
+zoomIn.addEventListener('click', () => changeZoom(1.5, mapMidX(), height / 2, true));
+zoomOut.addEventListener('click', () => changeZoom(1 / 1.5, mapMidX(), height / 2, true));
 document.querySelector('#reset').addEventListener('click', resetView);
 
 async function loadLand() {
@@ -452,7 +572,8 @@ async function loadLand() {
     landPath = path; coastPath = coast; loaded = true; status.hidden = true;
     if (!weather) weather = new WeatherSandbox({
       canvas, studio, workspace, screenPoint, invalidate: requestDraw, labels,
-      fly(lon,lat,span) {
+      fly(lon,lat,span,city) {
+        cityFocus=city||null;cityKey='';paintedKey='';
         const p = project(lon,lat);
         p.x += Math.round((camera.x-p.x)/(Math.PI*2))*Math.PI*2;
         const offset=workspace.centerOffset();
@@ -491,7 +612,9 @@ async function loadLand() {
         requestDraw();
       }
     });
-    canvas.dataset.ready = 'true'; requestDraw();
+    canvas.dataset.ready = 'true';
+    if(document.hidden)connectMap();
+    else requestDraw();
     if (!android && 'serviceWorker' in navigator && !window.webkit?.messageHandlers?.circling)
       navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Offline setup:',error));
   } catch (error) {
@@ -510,11 +633,13 @@ initLanguage(() => {
 });
 retry.addEventListener('click', loadLand);
 connectDevice(()=>weather,studio.openHome,cancelGesture);
-new ResizeObserver(resize).observe(canvas);
+const viewportObserver = new ResizeObserver(resize);
+viewportObserver.observe(canvas);
+viewportObserver.observe(document.getElementById('navigator'));
 window.addEventListener('resize', resize);
 resize();
 loadLand();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { cancelAnimationFrame(frame); frame = 0; animation=null;cancelGesture(); }
+  if (document.hidden) { cancelAnimationFrame(frame); frame = 0; animation=null;cancelGesture();connectMap(); }
   else requestDraw();
 });

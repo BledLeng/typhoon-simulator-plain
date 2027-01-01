@@ -1,3 +1,5 @@
+import {setChoice} from './game-menu.js';
+import {present,dismiss,anchor,pointOf,moveAnchor,place,trackedId} from './motion.js';
 import {bindMarkup, language, say, t, stormText, eventText} from './i18n.js';
 import {prefs} from './preferences.js';
 import {bindRanking} from './ace-view.js';
@@ -5,7 +7,7 @@ import {modelCalendar} from './calendar.js';
 import {winterColor} from './snow.js';
 import {scales,renderScale} from './weather-scales.js';
 import {bindAtlas} from './atlas.js';
-import { Simulation, systemLabel, regionalGrade, gradeNote, isHighLatitudeSystem, visibleSystem, toKnots, pacificLongitude, windRadii } from './simulation.js?v=eye-42';
+import { Simulation, systemLabel, systemName, regionalGrade, gradeNote, isHighLatitudeSystem, visibleSystem, toKnots, pacificLongitude, windRadii } from './simulation.js?v=eye-42';
 import { CloudRenderer } from './cloud-renderer.js?v=cold-towers-52';
 import { formatCoordinate,project } from './map-math.js';
 import { eyeStructureDetails } from './eye-morphology.js?v=eye-42';
@@ -142,7 +144,7 @@ export class WeatherSandbox {
       document.querySelector('#ranking-toggle').setAttribute('aria-expanded','false');
     });
     document.querySelector('#ranking-toggle').addEventListener('click', () => this.showRanking());
-    document.querySelector('#ranking-close').addEventListener('click', () => this.ranking?.close());
+    document.querySelector('#ranking-close').addEventListener('click', () => dismiss(this.ranking));
     document.querySelector('#pause').addEventListener('click', () => {
       this.paused = !this.paused; this.previousTime = null;
       this.canvas.dataset.simulationHours=String(this.sim.hours);
@@ -221,26 +223,29 @@ export class WeatherSandbox {
     if (event.key === 'Shift' && !event.repeat && !event.defaultPrevented
       && !event.target?.closest?.('input,textarea,[contenteditable="true"]')) {
       this.beginIntervention();
-    } else if (event.key === 'Escape') {
-      // Escape always releases steering/camera ownership immediately, even
-      // if an overlay also needs closing. Never consume it only as menu Back.
-      this.release();
-      if (this.editor?.events?.picking) this.editor.events.finish();
-      else if (this.ranking.open) this.ranking.close();
-      else if (this.layerMenu?.isOpen) this.layerMenu.close();
-      else if (this.editor.isOpen) this.editor.show(false);
-      else if (this.menu?.isOpen) this.menu.close();
-      else if (!this.panel.hidden) this.showPanel(false);
-      else this.atlas?.collapse();
+    } else if (event.key === 'Escape' && !event.isComposing) {
+      event.preventDefault();
+      if(!event.repeat)this.escapeMap();
     }
   }
-  inspectSystem(id) {
+  escapeMap() {
+    // Escape also releases steering/camera ownership when closing a panel.
+    this.release();
+    if (this.editor?.events?.picking) this.editor.events.finish();
+    else if (this.ranking.open) dismiss(this.ranking);
+    else if (this.layerMenu?.isOpen) this.layerMenu.close();
+    else if (this.editor.isOpen) this.editor.show(false);
+    else if (this.menu?.isOpen) this.menu.close();
+    else if (!this.panel.hidden) this.showPanel(false);
+    else this.atlas?.collapse();
+  }
+  inspectSystem(id,source) {
     const system = this.sim.systems.find(s => s.id === id && visibleSystem(s));
     if (!system) return;
     // Inspection must not alter the trajectory, grab the camera, or keep
     // steering a previously selected storm while the new data is displayed.
     this.sim.release(); this.inspectedId = id;
-    this.menu?.close(); this.layerMenu?.close(); this.showPanel(true);
+    this.menu?.close(); this.layerMenu?.close(); this.showPanel(true,source);
     this.updateUI(); this.invalidate();
   }
   beginIntervention() {
@@ -352,7 +357,7 @@ export class WeatherSandbox {
   }
   showRanking() {
     this.menu.close(); this.layerMenu.close(); this.showPanel(false); this.editor.show(false);
-    this.showCriteria(false);this.renderRankings(true); this.ranking.showModal();
+    this.showCriteria(false);this.renderRankings(true); present(this.ranking,document.getElementById('ranking-toggle'));
     document.querySelector('#ranking-toggle').setAttribute('aria-expanded', 'true');
     document.querySelector('#ranking-close').focus({ preventScroll:true });
   }
@@ -460,10 +465,28 @@ export class WeatherSandbox {
     if (this.running && time-this.lastSave > 30000) { this.lastSave = time; this.save(); }
   }
   draw(context, scale, width, height, drawCartography) {
-    this.clouds.draw(context, this.sim, this.screenPoint, scale, width, height, drawCartography);
+    const visible=this.clouds.draw(context, this.sim, this.screenPoint, scale, width, height, drawCartography);
+    // Use the actual exposure, including camera motion and interpolation.
+    // The animation still has a subject while the inspector is closing,
+    // even though inspection and manual steering have already ended.
+    const id=trackedId(this.panel);
+    if(id!=null){
+      const storm=visible?.find(s=>s.id===id);
+      if(storm)moveAnchor(this.panel,this.screenPoint(storm.lon,storm.lat));
+    }
+    if(this.menu.isOpen&&this.menuLocation)
+      moveAnchor(this.menuElement,this.screenPoint(this.menuLocation.longitude,this.menuLocation.latitude));
     this.editor.events.draw(context,scale,width);
   }
-  showPanel(show) {
+  showPanel(show,source) {
+    const opening=show&&this.panel.hidden;
+    const storm=show&&this.clouds.displayed(this.sim.systems.find(s=>s.id===this.inspectedId));
+    const origin=storm?this.screenPoint(storm.lon,storm.lat):pointOf(source);
+    if(!show&&!this.panel.hidden){
+      const live=trackedId(this.panel)==null&&this.clouds.displayed(this.sim.systems.find(s=>s.id===this.inspectedId));
+      if(live)anchor(this.panel,this.screenPoint(live.lon,live.lat),live.id);
+      else place(this.panel);
+    }
     if (show) { this.editor?.show(false); this.menu.close(); this.layerMenu.close(); }
     else this.inspectedId = null;
     if(!show)this.studio?.stormActions(null);
@@ -472,7 +495,24 @@ export class WeatherSandbox {
       this.panel.scrollTop=0;
     }
     this.panel.hidden = !show;
-    this.updateUI(); this.invalidate();
+    this.updateUI();
+    if(show){
+      // A search result or sidebar row launches from the actual button.
+      // Don't teleport halfway across the map when the camera starts flying.
+      const button=opening&&pointOf(source);
+      anchor(this.panel,button||origin,button?undefined:storm?.id);
+      if(button&&storm){
+        const reveal=this.panel.getAnimations().find(a=>a.transitionProperty==='transform');
+        const attach=()=>{
+          if(this.inspectedId!==storm.id||this.panel.hidden||trackedId(this.panel)!=null)return;
+          const current=this.clouds.displayed(this.sim.systems.find(s=>s.id===storm.id));
+          if(current)anchor(this.panel,this.screenPoint(current.lon,current.lat),current.id);
+        };
+        if(reveal)reveal.finished.then(attach,()=>{});
+        else attach();
+      }
+    }
+    this.invalidate();
   }
   release() { this.sim.release(); this.updateUI(); this.invalidate(); }
   pan() { this.menu?.close(); this.layerMenu?.close(); this.release(); }
@@ -587,7 +627,11 @@ export class WeatherSandbox {
     if (this.panel.hidden || !selected) { this.clouds.probe = null; return; }
     this.studio?.stormActions(!isHighLatitudeSystem(selected) ? selected : null);
     const point = selected;
-    put(document.querySelector('#system-title'),`${isHighLatitudeSystem(selected) && !selected.trackCode ? '' : t(trackLabel(selected)) + ' · '}${stormText(systemLabel(selected))}`);
+    const code=isHighLatitudeSystem(selected)&&!selected.trackCode?'':t(trackLabel(selected));
+    const identity=[code,selected.stormName].filter(Boolean).join(' · '),title=document.getElementById('system-title'),grade=stormText(systemName(selected));
+    put(title.firstElementChild,identity||grade);
+    put(title.querySelector('i'),identity?' · ':'');
+    put(title.lastElementChild,identity?grade:'');
     const summary=document.querySelector('#system-summary');
     const windGroup=document.querySelector('#wind-group'),airGroup=document.querySelector('#atmosphere-group');
     const viewing=selected?.id??null;
@@ -691,7 +735,7 @@ export class WeatherSandbox {
     this.atlas.restore(save.schedule);
     this.previousTime=null;this.physicsElapsed=0;
     this.clock=new SimulationClock(true);
-    this.rate=save.rate;document.querySelector('#time-rate').value=save.rate;
+    this.rate=save.rate;setChoice(document.querySelector('#time-rate'),save.rate);
     clouds.hideInfo=!save.hideInfo;
     document.querySelector('#info-toggle').click();
     if(!this.paused)document.querySelector('#pause').click();

@@ -1,3 +1,6 @@
+import {citySearch} from './cities.js';
+import {setChoices} from './game-menu.js';
+import {present,dismiss,pointOf} from './motion.js';
 import {say, t, stormText} from './i18n.js';
 import {visibleSystem, systemLabel, toKnots} from './simulation.js?v=eye-42';
 import {trackLabel} from './storm-identifiers.js';
@@ -8,14 +11,9 @@ import {historySearch} from './storm-history.js';
 
 const $ = selector => document.querySelector(selector);
 const places = [
-  ['漠河','Mohe',122.54,52.97], ['广州','Guangzhou',113.26,23.13], ['哈尔滨','Harbin',126.63,45.76],
   ['白令海','Bering Sea',-175,60], ['巴伦支海','Barents Sea',35,76], ['哈德孙湾','Hudson Bay',-85,59],
   ['南冰洋','Southern Ocean',70,-62], ['南极半岛','Antarctic Peninsula',-63,-67],
-  ['马尼拉','Manila',120.98,14.6], ['东京','Tokyo',139.7,35.68], ['香港','Hong Kong',114.17,22.31],
-  ['上海','Shanghai',121.47,31.23], ['台北','Taipei',121.56,25.04], ['胡志明市','Ho Chi Minh City',106.7,10.77],
-  ['海口','Haikou',110.33,20.03], ['关岛','Guam',144.8,13.48], ['檀香山','Honolulu',-157.86,21.3],
-  ['迈阿密','Miami',-80.19,25.76], ['新加坡','Singapore',103.82,1.35], ['悉尼','Sydney',151.21,-33.87],
-  ['孟买','Mumbai',72.88,19.08], ['伦敦','London',-.13,51.5], ['纽约','New York',-74,40.71],
+  ['关岛','Guam',144.8,13.48],
 ];
 
 export function bindAtlas(weather, labels, fly) {
@@ -23,16 +21,31 @@ export function bindAtlas(weather, labels, fly) {
   const speed = $('#time-rate'), cursor = $('#day-time');
   const products = [...document.querySelectorAll('[data-product]')];
   segments($('#products'),'[aria-pressed=true],.active');
+  segments($('#ranking-mode'),'[aria-pressed=true]');
+  segments($('#search-scopes'),'[aria-pressed=true]');
   sliders($('#spawn-menu'));
   const calendar=$('#time-reveal');
+  const dayProgress=$('#pause .day-progress');
+  let shownMinute=-1;
   function toggle(trigger,show=trigger.getAttribute('aria-expanded')!=='true'){
+    // Animate the user's disclosure, not a rotation into the short layout.
+    // Otherwise the scrub target drifts under a stationary finger.
+    const clock=trigger.closest('.simulation-clock');
+    clock?.setAttribute('data-unfolding','');
     trigger.setAttribute('aria-expanded',String(show));
     for(const id of trigger.getAttribute('aria-controls').split(' '))$('#'+id).hidden=!show;
+    if(clock){
+      const width=clock.getAnimations().find(a=>a.transitionProperty==='width');
+      const settle=()=>{
+        if(!clock.getAnimations().some(a=>a.transitionProperty==='width'))clock.removeAttribute('data-unfolding');
+      };
+      if(width)width.finished.then(settle,settle);else settle();
+    }
   }
   calendar.onclick=()=>toggle(calendar);
   let nextStop = null, chosenHour = null;
   $('#find kbd').textContent = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
-  for (const rate of TIME_RATES) speed.add(new Option(rate+' h/s', rate));
+  setChoices(speed,TIME_RATES.map(r=>[r,r+' h/s']),weather.rate);
   speed.onchange = () => { weather.rate = Number(speed.value); weather.invalidate(); };
   const axis=$('.timeline'), target=$('.ticks .target'), hint=$('#scrub-label'), clear=$('#clear-stop');
   const pad=n=>String(n).padStart(2,'0');
@@ -85,7 +98,7 @@ export function bindAtlas(weather, labels, fly) {
     // focused result when that asynchronous refresh replaces the button.
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.result : null;
     list.replaceChildren();
-    const row = (title, detail, lon, lat, storm) => {
+    const row = (title, detail, lon, lat, storm, city) => {
       const item = document.createElement('button'), meta = document.createElement('small');
       item.className=storm?'storm-result':'place-result';
       meta.textContent = detail;
@@ -93,14 +106,15 @@ export function bindAtlas(weather, labels, fly) {
       const name=document.createElement('span');
       name.textContent=title;item.append(name,meta);
       item.onclick = () => {
+        const source=pointOf(item);
         dialog.close();
         weather.pan();
         if (storm && !weather.sim.systems.some(s => s === storm && visibleSystem(s))) {
           weather.notify(say('该系统已消散','System no longer active')); return;
         }
-        if (storm) weather.inspectSystem(storm.id);
+        if (storm) weather.inspectSystem(storm.id,source);
         else weather.showPanel(false);
-        fly(storm?.lon ?? lon, storm?.lat ?? lat, storm ? 30 : 42);
+        fly(storm?.lon ?? lon, storm?.lat ?? lat, storm ? 30 : city ? 17 : 42, city);
       };
       list.append(item);
     };
@@ -113,6 +127,10 @@ export function bindAtlas(weather, labels, fly) {
     history.append(key);
     if(history.all)for (const [zh,en,x,y] of [...labels.map(([name,x,y])=>[name,t(name),x,y]), ...places]) {
       if ((zh+en).toLowerCase().replaceAll(' ','').includes(key.replaceAll(' ',''))) row(say(zh,en),formatCoordinate(x,y),x,y);
+    }
+    if(history.all)for(const city of citySearch(key)){
+      const [zh,en,x,y]=city;
+      row(say(zh,en),formatCoordinate(x,y),x,y,null,city);
     }
     if (!list.children.length) list.textContent = say('找不到结果，可输入纬度, 经度','No matches. Try latitude, longitude.');
     if(focused){
@@ -134,10 +152,11 @@ export function bindAtlas(weather, labels, fly) {
     if (e.key === 'Enter') { e.preventDefault(); list.firstElementChild?.click(); }
     if (e.key === 'ArrowDown') { e.preventDefault(); list.firstElementChild?.focus(); }
   };
-  dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
+  dialog.querySelector('form').onsubmit=e=>{e.preventDefault();dismiss(dialog)};
+  dialog.onclick = e => { if (e.target === dialog) dismiss(dialog); };
   $('#find').onclick = () => {
     weather.menu.close(); weather.layerMenu.close(); weather.editor.show(false);
-    query.value = ''; dialog.showModal();history.open();query.focus({preventScroll:true});
+    query.value = ''; present(dialog,$('#find'));history.open();query.focus({preventScroll:true});
   };
   document.addEventListener('keydown', e => {
     if (e.isComposing || dialog.open || weather.ranking.open || weather.studio?.blocked()) return;
@@ -184,7 +203,7 @@ export function bindAtlas(weather, labels, fly) {
         'sea-ice':say('海冰','Sea ice'),outbreak:say('冷空气','Cold air'),snow:say('积雪','Snow'),
         pressure:say('气压','Pressure'),temperature:say('气温','Air temp.'),humidity:say('湿度','Humidity'),
         ohc:say('热含量','OHC'),cooling:say('冷尾迹','Wake')}[id]||name;
-      $('#more-title').textContent = quick ? say('图层','Layers') : short;
+      $('#more-title').textContent = quick ? say('全部图层','All layers') : short;
       $('#current-layer').textContent = products.find(b=>b.dataset.product===id)?.title || short;
       $('#layer-toggle').title = name;
       $('#layer-toggle').setAttribute('aria-label',say('地图显示类型：','Map layers: ')+name);
@@ -196,6 +215,13 @@ export function bindAtlas(weather, labels, fly) {
       return true;
     },
     render(now) {
+      // The ring describes elapsed local simulation time, never the
+      // scheduled pause preview. Update only when the minute changes.
+      const minute=Math.floor(now*60+1e-6)%1440;
+      if(minute!==shownMinute){
+        shownMinute=minute;
+        dayProgress.setAttribute('stroke-dashoffset',String(1-minute/1440));
+      }
       if(preview===null){
         cursor.value=(now%24)*60;
         position(cursor.valueAsNumber);

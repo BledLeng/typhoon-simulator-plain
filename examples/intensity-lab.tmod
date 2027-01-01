@@ -1,0 +1,19 @@
+{
+  "format":"circling.tmod", "version":2, "id":"examples.intensity", "revision":1,
+  "name":"强度变化实验室", "nameEn":"Intensity Lab", "author":"Circling examples",
+  "description":"基于本局路径记录。强度变化由相邻记录按时间插值，不作实况预报。",
+  "descriptionEn":"Interpolated from this simulated track. Not an operational forecast.",
+  "engine":"dashboard",
+  "metrics":[
+    {"key":"kt","label":"持续风速","labelEn":"Sustained wind","unit":"kt","formula":"wind","color":"#0878df"},
+    {"key":"gust","label":"风速换算","labelEn":"Wind speed","unit":"km/h","formula":["*","kt",1.852],"color":"#007e75"},
+    {"key":"dp","label":"相对 1013 hPa 压差","labelEn":"Pressure deficit vs 1013 hPa","unit":"hPa","formula":["-",1013,"pressure"],"color":"#804bc6"},
+    {"key":"trend","label":"24 小时强度变化","labelEn":"24 h wind change","unit":"kt","formula":"change24","color":"#dd6024"},
+    {"key":"motion","label":"移动速度","labelEn":"Forward speed","unit":"km/h","formula":"speed"},
+    {"key":"traveled","label":"累计路径长度","labelEn":"Track length","unit":"km","formula":"distance","decimals":0,"chart":false}
+  ],
+  "alerts":[
+    {"when":[">=","trend",30],"text":"过去 24 小时风速增加至少 30 kt。","textEn":"Wind increased by 30 kt or more over 24 hours.","color":"#df5f13"},
+    {"when":["<","motion",5],"text":"移动缓慢。","textEn":"Slow movement.","color":"#007e75"}
+  ]
+}

@@ -227,6 +227,8 @@ export function mountOrbit(home,button,enter,revealMap){
   const linear=t=>Math.min(1,Math.max(0,t));
   const ease=bezier(.37,0,.23,1);
   const dissolve=bezier(.36,0,.56,1);
+  const gather=bezier(.27,.08,.18,1);
+  const reveal=bezier(.18,.58,.24,1);
   const mix=(a,b,t)=>a+(b-a)*t;
   const atlas=new Image();
   let draw,frame=0,arrived=0,ready=false,box,queued=false,hasView=false;
@@ -242,8 +244,15 @@ export function mountOrbit(home,button,enter,revealMap){
   };
   const tick=()=>{if(!frame&&home.open&&!document.hidden)frame=requestAnimationFrame(paint)};
   let target,getClouds,source,revision=-1,generation=0,cloudStart=0;
-  let flight=null,position=0,still;
+  // Store the rendered state, not the clock. Returning first reveals the
+  // matched flat frame, then gathers the globe with a long, gentle landing.
+  // If tapped mid-return the next flight starts at that exact pose.
+  let flight=null,position=0,handoff=0,still,approach=0;
   function snapshot(){
+    // Keep one exposure throughout the projection. A cold worker result
+    // arriving after takeoff belongs on the live map, not on the shrinking
+    // globe: baking and uploading it here can block several display frames.
+    if(queued||flight?.to===1||home.classList.contains('departing'))return;
     const clouds=getClouds?.();
     if(!home.open||!ready||!clouds?.workerFrames||clouds.error)return;
     const id=clouds.presentation.frameId;
@@ -251,7 +260,7 @@ export function mountOrbit(home,button,enter,revealMap){
     source=clouds;revision=id;
     const token=++generation,hour=clouds.fieldHours;
     clouds.withGlobeFrame(image=>{
-      if(!home.open||generation!==token)return;
+      if(!home.open||generation!==token||home.classList.contains('departing'))return;
       if(draw)draw.bindSky(image);
       else{
         still?.remove();
@@ -273,10 +282,15 @@ export function mountOrbit(home,button,enter,revealMap){
     if(!arrived)arrived=now;
     const idle=reduced.matches?1:ease((now-arrived)/1350);
     const progress=flight?linear((now-flight.start)/flight.duration):0;
-    if(flight)position=mix(flight.from,flight.to,ease(progress));
-    const t=position;
-    const travel=linear(t/.96);
-    const bend=dissolve((t-.08)/.84);
+    if(flight?.to===1){
+      position=mix(flight.from,1,ease(progress/.77));
+      handoff=mix(flight.opacity,1,dissolve((progress-.77)/.23));
+    }else if(flight){
+      handoff=1-reveal(progress/.16);
+      position=1-gather((progress-.16)/.84);
+    }
+    const travel=position;
+    const bend=dissolve((travel-.08)/.88);
     const lon=viewpoint.x+.034*idle;
     const dest=target?.()??viewpoint;
     const heading=Math.atan2(Math.sin(dest.x-lon),Math.cos(dest.x-lon));
@@ -289,12 +303,12 @@ export function mountOrbit(home,button,enter,revealMap){
     const radius=travel?r*(dest.scale*Math.cosh(dest.y)/r)**travel:r;
     const opacity=cloudStart?linear((now-cloudStart)/180):1;
     draw(mix(x,w/2,travel)*scale,mix(y,h/2,travel)*scale,radius*scale,
-      lon+heading*travel,latitude,viewpoint.roll*(1-travel),bend,dissolve((t-.52)/.44),opacity);
+      lon+heading*travel,latitude,viewpoint.roll*(1-travel),bend,dissolve((travel-.52)/.48),opacity);
     canvas.hidden=false;
     poster.hidden=true;
     if(flight){
-      home.style.opacity=String(1-dissolve((t-.96)/.04));
-      if(flight.to===0&&t<.6)home.classList.remove('returning');
+      home.style.opacity=String(1-handoff);
+      if(flight.to===0&&progress>=.51)home.classList.remove('returning');
       if(progress===1){
         if(flight.to===1){finish();return}
         flight=null;
@@ -324,7 +338,7 @@ export function mountOrbit(home,button,enter,revealMap){
   }
   function resetReturn(){
     if(flight?.to!==0)return;
-    flight=null;position=0;
+    flight=null;position=handoff=0;
     home.classList.remove('returning');
     home.style.removeProperty('opacity');
   }
@@ -333,16 +347,40 @@ export function mountOrbit(home,button,enter,revealMap){
     enter();
   };
   function open(){
-    if(!home.open||home.classList.contains('departing')||home.ownerDocument.querySelector('#studio[open]'))return;
-    if(!target||(!ready&&!reduced.matches)){
+    if(!home.open||home.classList.contains('departing'))return;
+    const sheet=home.ownerDocument.querySelector('#studio[open]');
+    if(sheet){
+      // Keep a return-to-map command sent while the save sheet retreats.
+      if(sheet.hasAttribute('data-leaving'))sheet.addEventListener('close',open,{once:true});
+      return;
+    }
+    if(!target||(!ready&&!reduced.matches&&!document.hidden)){
       queued=true;
       home.classList.add('waiting');
       return;
     }
+    // Move toward the planet immediately using the compositor while the
+    // cold satellite pass finishes. Never wait for a subsequent solve.
+    const now=performance.now(),clouds=getClouds?.();
+    if(draw&&!reduced.matches&&!document.hidden&&!approach&&clouds?.pending&&!clouds.workerFrames){
+      approach=now;queued=true;
+      home.classList.add('waiting','approaching');
+      const map=document.getElementById('map');
+      const readyForMap=()=>{
+        if(!approach||!home.open)return;
+        if(!map.dataset.renderedLayer&&!clouds.error&&performance.now()-approach<540&&!reduced.matches)
+          requestAnimationFrame(readyForMap);
+        else open();
+      };
+      requestAnimationFrame(readyForMap);
+      return;
+    }
+    const lead=approach?Math.min(215,(now-approach)*.55):0;
+    approach=0;
     revealMap();
     if(document.hidden||reduced.matches){finish();return}
     queued=false;
-    home.classList.remove('waiting','returning');
+    home.classList.remove('waiting','returning','approaching');
     home.classList.add('departing');
     home.inert=true;
     if(!draw){
@@ -351,7 +389,8 @@ export function mountOrbit(home,button,enter,revealMap){
       return;
     }
     measure();
-    flight={start:performance.now(),from:position,to:1,duration:Math.max(130,840*(1-position))};
+    flight={start:now,from:position,opacity:handoff,to:1,
+      duration:Math.max(90,(840-lead)*(1-.77*position-.23*handoff))};
     tick();
   }
   button.onclick=open;
@@ -362,13 +401,14 @@ export function mountOrbit(home,button,enter,revealMap){
   });
   home.addEventListener('close',()=>{
     if(home.open)return;
+    home.removeAttribute('data-arrival');
     cancelAnimationFrame(frame);frame=0;
-    queued=false;flight=null;arrived=position=cloudStart=0;
+    queued=false;flight=null;arrived=position=handoff=cloudStart=approach=0;
     generation++;source=null;still?.remove();still=null;
     delete canvas.dataset.cloudHour;
     delete canvas.dataset.cloudSeed;
     home.inert=false;
-    home.classList.remove('waiting','departing','returning','fading');
+    home.classList.remove('waiting','departing','returning','approaching','fading');
     home.style.removeProperty('opacity');
     canvas.hidden=true;poster.hidden=false;
     hasView=false;draw?.clear();
@@ -398,6 +438,7 @@ export function mountOrbit(home,button,enter,revealMap){
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){
       if(flight?.to===1)finish();
+      else if(queued&&target)open();
       else resetReturn();
     }else prepare();
   });
@@ -405,8 +446,8 @@ export function mountOrbit(home,button,enter,revealMap){
     show(returning){
       if(returning&&target&&!reduced.matches&&!document.hidden){
         arrived=performance.now()-1350;
-        position=1;
-        flight={start:performance.now(),from:1,to:0,duration:655};
+        position=handoff=1;
+        flight={start:performance.now(),to:0,duration:655};
         home.style.opacity='0';
         home.classList.add('returning');
       }
@@ -415,7 +456,10 @@ export function mountOrbit(home,button,enter,revealMap){
     snapshot,
     connect(view,clouds){
       target=view;getClouds=clouds;
-      if(queued)requestAnimationFrame(open);
+      if(queued){
+        if(document.hidden)open();
+        else requestAnimationFrame(open);
+      }
     },
     get busy(){return queued||flight?.to===1||home.classList.contains('departing')}
   };

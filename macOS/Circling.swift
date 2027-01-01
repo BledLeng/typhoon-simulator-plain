@@ -3,6 +3,25 @@ import WebKit
 import UniformTypeIdentifiers
 
 @main
+enum CirclingEntry {
+    @MainActor
+    static func main() {
+        guard CommandLine.arguments.contains("--self-test") else {
+            CirclingApp.main()
+            return
+        }
+        // Never construct the SwiftUI Scene during package tests. In particular,
+        // do not restore a user window, join their Spaces, or activate the app.
+        let application = NSApplication.shared
+        guard application.setActivationPolicy(.prohibited) else { exit(2) }
+        let session = MapSession()
+        precondition(session.web.window == nil && !application.windows.contains(where: { $0.isVisible }))
+        print("OFFSCREEN: isolated WKWebView, test display clock, no application window")
+        session.start()
+        withExtendedLifetime(session) { application.run() }
+    }
+}
+
 struct CirclingApp: App {
     @StateObject private var session = MapSession()
     var body: some Scene {
@@ -25,39 +44,6 @@ struct CirclingApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1260, height: 800)
-        .commands {
-            CommandGroup(replacing: .appSettings) {
-                Button(session.chinese ? "设置…" : "Settings…") { session.click("open-settings") }
-                    .keyboardShortcut(",", modifiers:.command)
-                    .disabled(!session.ready || !session.commands.contains("settings"))
-            }
-            CommandGroup(after: .importExport) {
-                Button("Export Satellite Image…") { session.click("save-image") }
-                    .keyboardShortcut("s", modifiers:[.command,.shift])
-                    .disabled(!session.ready || !session.commands.contains("export"))
-            }
-            CommandMenu("Simulation") {
-                Button("Main Menu…") { session.click("open-home") }
-                    .disabled(!session.ready || !session.commands.contains("map"))
-                Button("Play / Pause") { session.click("pause") }.keyboardShortcut("p")
-                    .disabled(!session.ready || !session.commands.contains("play"))
-                Group {
-                    Button("Find Storm or Place…") { session.click("find") }.keyboardShortcut("k")
-                    Button("Environment…") { session.click("environment-edit-toggle") }.keyboardShortcut("e")
-                    Divider()
-                    Button("Map Layers…") { session.click("layer-toggle") }.keyboardShortcut("l")
-                    Button("Show / Hide Map Information and Wind Radii") { session.click("info-toggle") }.keyboardShortcut("r", modifiers:[.command,.shift])
-                }.disabled(!session.ready || !session.commands.contains("map"))
-                Group {
-                    Divider()
-                    Button("Zoom In") { session.click("zoom-in") }.keyboardShortcut("=")
-                    Button("Zoom Out") { session.click("zoom-out") }.keyboardShortcut("-")
-                    Button(session.commands.contains("map") ? "World View" : "Fit Image") {
-                        session.click("reset")
-                    }.keyboardShortcut("0")
-                }.disabled(!session.ready || !session.commands.contains("zoom"))
-            }
-        }
     }
 }
 
@@ -67,25 +53,126 @@ struct MapView: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {}
 }
 
+// Route map shortcuts to the game, without installing SwiftUI menu items.
+// Unclaimed keys (including native text editing) stay with the responder chain.
+@MainActor
+final class GameWebView: WKWebView {
+    var shortcut: ((NSEvent) -> Bool)?
+    private var escapeMonitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor = escapeMonitor {
+            NSEvent.removeMonitor(monitor)
+            escapeMonitor = nil
+        }
+        guard window != nil else { return }
+        // AppKit can consume Escape for full-screen exit before WebKit sees
+        // keyDown. Only claim an unmodified Escape in this game's own window.
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53,
+                  event.modifierFlags.intersection([.command,.control,.shift,.option]).isEmpty,
+                  let self, let window = self.window, event.window === window,
+                  window.isKeyWindow, window.attachedSheet == nil else { return event }
+            if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() {
+                return event
+            }
+            if !event.isARepeat { self.evaluateJavaScript("window.dispatchEvent(new Event('circling-escape'))") }
+            return nil
+        }
+    }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if shortcut?(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 @MainActor
 final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     @Published var error: String?
     @Published var ready = false
     @Published var commands = Set<String>()
     @Published var chinese = UserDefaults.standard.string(forKey:"language") == "zh"
-    let web = WKWebView()
+    let web: GameWebView
     private var server: BundleServer?
     private var base: URL?
     private let testing = CommandLine.arguments.contains("--self-test")
     private var poll: Task<Void,Never>?
 
     override init() {
+        if testing {
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            configuration.preferences.inactiveSchedulingPolicy = .none
+            web = GameWebView(frame: NSRect(x:0, y:0, width:1260, height:800), configuration:configuration)
+        } else {
+            web = GameWebView()
+        }
         super.init()
+        web.shortcut = { [weak self] event in
+            guard let self, self.ready, event.type == .keyDown,
+                  let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+            let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            let command: (String, String)
+            switch (flags, key) {
+            case (.command, ","): command = ("settings", "open-settings")
+            case (.command, "p"): command = ("play", "pause")
+            case (.command, "k"): command = ("map", "find")
+            case (.command, "l"): command = ("map", "layer-toggle")
+            case (.command, "e"): command = ("map", "environment-edit-toggle")
+            case ([.command,.shift], "r"): command = ("map", "info-toggle")
+            case ([.command,.shift], "s"): command = ("export", "save-image")
+            case (.command, "="), (.command, "+"), ([.command,.shift], "+"): command = ("zoom", "zoom-in")
+            case (.command, "-"): command = ("zoom", "zoom-out")
+            case (.command, "0"): command = ("zoom", "reset")
+            default: return false
+            }
+            guard self.commands.contains(command.0) else { return false }
+            if !event.isARepeat || command.0 == "zoom" { self.click(command.1) }
+            return true
+        }
         web.navigationDelegate = self
         web.uiDelegate = self
         if testing {
-            web.configuration.preferences.inactiveSchedulingPolicy = .none
+            // WKWebView has no display clock without an NSWindow. Only this
+            // disposable test document uses a virtual display, never a save,
+            // playback session or the actual frame-rate measurements.
             let diagnostics = """
+            if (location.hostname === '127.0.0.1' && document.hidden) {
+                const jobs = new Map();
+                let id = 0, timer;
+                function flush() {
+                    timer = null;
+                    const now = performance.now();
+                    for (const key of Array.from(jobs.keys())) {
+                        const fn = jobs.get(key);
+                        jobs.delete(key);
+                        if (fn) fn(now);
+                    }
+                }
+                Object.defineProperty(document,'hidden',{value:false});
+                Object.defineProperty(document,'visibilityState',{value:'visible'});
+                window.requestAnimationFrame = fn => {
+                    jobs.set(++id, fn);
+                    if (!timer) timer = setTimeout(flush, 16);
+                    return id;
+                };
+                window.cancelAnimationFrame = key => jobs.delete(key);
+                // WebKit also suspends the document timeline while detached.
+                // Advance finite CSS transitions with the same test clock so
+                // real completion handlers run (including dialog close).
+                const starts = new WeakMap();
+                setInterval(() => {
+                    const now = performance.now();
+                    for (const a of document.getAnimations()) {
+                        if (a.playState !== 'running' || !a.effect) continue;
+                        const end = a.effect.getComputedTiming().endTime;
+                        if (!Number.isFinite(end)) continue;
+                        if (!starts.has(a)) starts.set(a, now - (a.currentTime || 0));
+                        if (now - starts.get(a) >= end) a.finish();
+                    }
+                }, 32);
+            }
             window.addEventListener('error', e => {
                 window.testError = e.message || e.target?.src || 'Resource error';
             }, true);
@@ -100,6 +187,18 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             """
             web.configuration.userContentController.addUserScript(WKUserScript(source: diagnostics, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        // Tests opt in by importing external fixtures. Release bundles ship no presets.
+        if testing, let folder = ProcessInfo.processInfo.environment["CIRCLING_PLUGIN_FIXTURES"] {
+            let items = ["satellite","forecast","warm-core","incline"].compactMap { name -> Any? in
+                let file = URL(fileURLWithPath:folder).appendingPathComponent("official-\(name).tmod")
+                guard let bytes=try? Data(contentsOf:file) else {return nil}
+                return try? JSONSerialization.jsonObject(with:bytes)
+            }
+            if items.count==4,let data = try? JSONSerialization.data(withJSONObject:["schema":4,"items":items]) {
+                let script = "localStorage.setItem('circling:mods:1',decodeURIComponent(escape(atob('\(data.base64EncodedString())'))))"
+                web.configuration.userContentController.addUserScript(WKUserScript(source:script, injectionTime:.atDocumentStart, forMainFrameOnly:true))
+            }
+        }
         // WebKit isolates localStorage by the ephemeral loopback port.
         for (key,item) in [("circlingMods","circling:mods:1"),("circlingPreferences","circling:preferences:v1")] {
             guard !testing, let saved = UserDefaults.standard.data(forKey:key) else { continue }
@@ -107,7 +206,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             web.configuration.userContentController.addUserScript(WKUserScript(source:script, injectionTime:.atDocumentStart, forMainFrameOnly:true))
         }
         web.underPageBackgroundColor = NSColor(srgbRed:2/255,green:6/255,blue:16/255,alpha:1)
-        // Only changes to modal controls can affect native menu availability.
+        // Route keyboard commands according to the visible game controls.
         // No polling on the render loop or tracking across map updates.
         let scope = """
         (()=>{
@@ -121,7 +220,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
               if($('#obs-play:enabled,#scan-play:enabled'))actions.push('play');
               if($('#save-image:enabled'))actions.push('export');
             }else if(!document.documentElement.hasAttribute('data-launch')&&!$('dialog[open]'))actions.push('map','play','zoom');
-            const key=actions.join(' ');
+            const key=$('.game-menu:not([inert])')?'':actions.join(' ');
             if(last!==key){
               last=key;window.webkit.messageHandlers.circling.postMessage({commands:key});
             }
@@ -161,7 +260,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             }
             if testing {
                 Task {
-                    try? await Task.sleep(for:.seconds(55))
+                    try? await Task.sleep(for:.seconds(88))
                     let diagnostic = "JSON.stringify({visibility:document.visibilityState,error:window.testError,stage:window.testStage,message:document.querySelector('.studio-notice')?.textContent})"
                     let status = try? await web.evaluateJavaScript(diagnostic)
                     fail("Self-test timeout: " + String(describing:status))
@@ -184,6 +283,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
     func click(_ id: String) {
         web.evaluateJavaScript("""
         (()=>{
+          if(document.querySelector('.game-menu:not([inert])'))return;
           const key='\(id)',image=document.querySelector('#plate-viewer[open]');
           if(key==='open-settings'&&!document.querySelector('dialog[open]:not(#home)')){
             document.querySelector(document.querySelector('#home[open]')?'#start-preferences':'#open-settings')?.click();
@@ -204,7 +304,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             return
         }
         guard !testing else { return }
-        if let change = message.body as? [String:String],let mods = change["mods"],mods.utf8.count < 65536 {
+        if let change = message.body as? [String:String],let mods = change["mods"],mods.utf8.count < 2_200_000 {
             UserDefaults.standard.set(Data(mods.utf8),forKey:"circlingMods")
         } else if let settings = (message.body as? [String:String])?["preferences"],
                   settings.utf8.count <= 512, let data = settings.data(using:.utf8),
@@ -218,7 +318,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.allowedContentTypes = [UTType(filenameExtension: "tmod") ?? .data]
         panel.begin { result in completionHandler(result == .OK ? panel.urls : nil) }
     }
@@ -251,6 +351,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
     func webView(_ view: WKWebView, didFail nav: WKNavigation!, withError error: Error) { fail(error.localizedDescription) }
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
         poll?.cancel()
+        if testing && view.window != nil { fail("Self-test acquired a window"); return }
         poll = Task {
             var remaining = 80
             while remaining > 0 {
@@ -274,6 +375,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                     ready = true
                     if testing {
                         let test = """
+                        window.testStage='initial controls';
                         const b=id=>document.getElementById(id);
                         const root=document.documentElement;
                         const map=b('map').closest('main');
@@ -283,6 +385,14 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                         if(!b('preferences').open)return false;
                         b('pref-split').click();
                         if(b('navigator').hidden && b('watch-strip').hidden)return false;
+                        if(!b('navigator').hidden){
+                          const nav=b('navigator'),r=nav.getBoundingClientRect();
+                          const clock=map.querySelector('.simulation-clock').getBoundingClientRect();
+                          if (r.left!==0 || r.top!==0 || r.bottom!==innerHeight ||
+                              getComputedStyle(nav).borderRadius!=='0px' ||
+                              Math.abs(clock.left+clock.right-innerWidth-r.right)>1 ||
+                              !nav.contains(b('products')) || !nav.contains(b('find')))return false;
+                        }
                         if(!document.hidden){
                           for(let i=0;i<35&&!b('preferences').style.clipPath;i++){
                             await new Promise(resolve=>setTimeout(resolve,40));
@@ -292,6 +402,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                         }
                         b('pref-split').click();
                         b('preferences').close();
+                        window.testStage='first projection';
                         b('play-game').click();
                         for(let i=0;b('home').open&&i<80;i++)await new Promise(resolve=>setTimeout(resolve,80));
                         if(b('home').open||map.inert||root.hasAttribute('data-launch'))return false;
@@ -354,7 +465,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                             if(!$('#spawn-menu').hidden){$('[data-spawn="low"]').click();$('#spawn-title').click();$('#spawn-go').click();tap()}
                             const wait=async selector=>{
                               window.testStage=selector;
-                              for(let i=0;i<80;i++){
+                              for(let i=0;i<(selector.includes('forecast-map')?200:80);i++){
                                 const el=$(selector);
                                 if(el)return el;
                                 await new Promise(r=>setTimeout(r,80));
@@ -375,6 +486,12 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                             window.slantBackend=slope.dataset.render;
                             $('#studio-close').click();
                             (await wait('#storm-mods button')).click();
+                            (await wait('#studio.plugin-picker [data-engine=forecast]')).click();
+                            await wait('#forecast-map[data-product=track][data-members="50"]');
+                            $('.forecast-tabs [data-mode=members]').click();
+                            await wait('#forecast-map[data-product=members]');
+                            $('#studio-close').click();
+                            (await wait('#storm-mods button')).click();
                             (await wait('#studio.plugin-picker [data-engine=satellite]')).click();
                             (await wait('.plate-preview canvas')).parentElement.click();
                             return !!$('#plate-viewer[open] canvas');
@@ -393,7 +510,7 @@ final class MapSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                                 fail("Cloud renderer: " + problem);return
                             }
                             let slant = try await view.evaluateJavaScript("window.slantBackend") as? String ?? "unavailable"
-                            print("PASS: bundled map, module worker, \(renderer), pause, OTT, snow, cold air, precipitation, isolated save/load/delete, ATMS/AMSU-A, 2.5D \(slant), satellite viewer and native zoom")
+                            print("PASS: bundled map, module worker, \(renderer), pause, OTT, snow, cold air, precipitation, isolated save/load/delete, ATMS/AMSU-A, 50-member forecast, 2.5D \(slant), satellite viewer and native zoom")
                         } catch { fail("Save test: \(error)");return }
                         exit(0)
                     }

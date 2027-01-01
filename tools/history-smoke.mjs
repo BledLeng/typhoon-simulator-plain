@@ -1,3 +1,4 @@
+import choose from './choose.cjs';
 // A disposable browser context only. Exercise retirement and a legacy
 // checkpoint with no catalog without adding any hooks to the game.
 import {createRequire} from 'node:module';
@@ -10,9 +11,10 @@ try{
  await p.route(/\/app\.js(\?|$)/,async r=>{
    const response=await r.fetch();await r.fulfill({response,body:await response.text()+'\nglobalThis.game=()=>weather;'});
  });
+ await (await import('./install-test-plugins.cjs')).default(p);
  await p.goto(new URL('?case=pacific&lang=en',process.argv[2]||'http://127.0.0.1:8786/').href);
  await p.waitForFunction(()=>window.game?.()?.clouds?.collecting);
- await p.selectOption('#time-rate','6');
+ await choose(p,'#time-rate','6');
  await p.waitForFunction(()=>game().sim.hours>4);
  await p.click('#pause');
  const past=await p.evaluate(async()=>{
@@ -32,6 +34,7 @@ try{
    await p.fill('#query',scope==='run'?'01w':'legacy');
    await p.click('#matches .history-result');
    await p.waitForSelector('#history-map');
+   assert.equal(await p.locator('#history-tools [data-engine=incline]').count(),scope==='run'?1:0);
    assert.equal(+(await p.getAttribute('#history-time','max')),past.count-1);
    await p.locator('#history-time').press('Home');
    await p.click('#history-tools [data-engine=satellite]');
@@ -49,6 +52,15 @@ try{
    await p.click('#studio-close');
    await p.waitForTimeout(430);
    assert.deepEqual(await p.evaluate(()=>[game().sim.hours,game().paused,game().sim.completed.length]),[past.hour,true,1]);
+   if(scope==='run'){
+     // Deleting the viewer must not remove frames or resurrect it from a save.
+     await p.click('#open-home');await p.click('#manage-mods');
+     const row=p.locator('.mod-row:has([data-kind=incline])');
+     await row.locator('.remove').click();await row.locator('.remove').click();
+     assert.equal(await row.count(),0);
+     await p.click('#studio-close');await p.click('#play-game');
+     await p.waitForSelector('#home',{state:'hidden'});
+   }
  }
  assert.deepEqual(errors,[]);
  console.log('PASS: ended track, old slot without index, exact frame, OTT download; run unchanged',past);

@@ -32,7 +32,7 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 if [[ "${1:-}" == "--test" ]]; then
   tested=yes
-  "$app/Contents/MacOS/Circling" --self-test
+  CIRCLING_PLUGIN_FIXTURES="$PWD/../plugins" "$app/Contents/MacOS/Circling" --self-test
 fi
 archive=Circling-macOS-Universal.zip
 ditto -c -k --norsrc --keepParent "$app" "$work/$archive"

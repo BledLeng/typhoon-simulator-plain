@@ -1,9 +1,22 @@
+import {closeGameMenu} from './game-menu.js';
 // The Android host uses the same entry point, solver, storage and renderer.
 // Keep this bridge optional; regular browsers and the Mac host use downloads.
 export const android=globalThis.CirclingAndroid;
 
 export function connectDevice(getGame,openHome,cancel){
   const root=document.documentElement;
+  // Dismiss a single topmost surface. A synthetic key event cannot trigger
+  // WebKit's native dialog cancellation; route through its real cancel path.
+  function dismissTop(){
+    const options=document.querySelector('#home-options:popover-open');
+    if(options){options.hidePopover();return true}
+    if(getGame()?.studio?.closeShare())return true;
+    const dialog=document.querySelector('#plate-viewer[open]') ||
+      document.querySelector('#preferences[open],#bulletin[open],#studio[open],#search[open],#ranking-panel[open]');
+    if(!dialog)return false;
+    if(dialog.dispatchEvent(new Event('cancel',{cancelable:true})))dialog.close();
+    return true;
+  }
   function keyboard(px){
     const height=Math.max(0,Math.round(px));
     root.style.setProperty('--inset-ime',height+'px');
@@ -13,6 +26,13 @@ export function connectDevice(getGame,openHome,cancel){
     }
   }
   if(!android){
+    window.addEventListener('circling-escape',()=>{
+      if(closeGameMenu()||dismissTop())return;
+      const home=document.querySelector('#home[open]');
+      if(home){home.dispatchEvent(new Event('cancel',{cancelable:true}));return}
+      cancel();
+      getGame()?.escapeMap();
+    });
     // Browser keyboards generally resize only the visual viewport.
     const viewport=window.visualViewport;
     if(viewport && matchMedia('(pointer:coarse)').matches){
@@ -34,20 +54,13 @@ export function connectDevice(getGame,openHome,cancel){
     keyboard(ime/devicePixelRatio);
   };
   window.circlingBack=()=>{
+    if(closeGameMenu())return true;
     cancel();
     if(root.hasAttribute('data-ime')&&document.activeElement?.matches('input,textarea')){
       document.activeElement.blur();return true;
     }
-    const options=document.querySelector('#home-options:popover-open');
-    if(options){options.hidePopover();return true}
+    if(dismissTop())return true;
     const game=getGame();
-    if(game?.studio?.closeShare())return true;
-    const dialog=document.querySelector('#plate-viewer[open]') ||
-      document.querySelector('#preferences[open],#bulletin[open],#studio[open],#search[open],#ranking-panel[open]');
-    if(dialog){
-      if(dialog.dispatchEvent(new Event('cancel',{cancelable:true})))dialog.close();
-      return true;
-    }
     if(document.querySelector('#home').open||!game)return false;
     if(game.editor.events.picking)game.editor.events.finish();
     else if(game.layerMenu.isOpen)game.layerMenu.close();

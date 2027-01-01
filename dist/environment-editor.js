@@ -1,3 +1,4 @@
+import {anchor,place} from './motion.js';
 import {bindMarkup, language, say, t} from './i18n.js';
 import {modelCalendar} from './calendar.js';
 import { ENV_CONTROLS, setEnvironmentValue } from './environment-config.js?v=global-39';
@@ -76,6 +77,11 @@ export class EnvironmentEditor {
       el.querySelector('#reset-environment').hidden=index===2;
       if(index===2){this.events.focus();this.events.sync(true)}
       scroll.scrollTop=offsets[index];
+      if(current>=0&&!matchMedia('(prefers-reduced-motion:reduce)').matches){
+        const page=document.getElementById(tabs[index].getAttribute('aria-controls'));
+        page.animate([{opacity:.64,transform:'translateX('+Math.sign(index-current)*10+'px)'},
+          {opacity:1,transform:'none'}],{duration:210,easing:'cubic-bezier(.19,.76,.21,1)'});
+      }
       current=index;
     };
     tabs.forEach((tab,i) => {
@@ -108,11 +114,13 @@ export class EnvironmentEditor {
     if(this.events.picking)this.events.finish(null,false);
     if (open === this.isOpen) return;
     const trigger = document.querySelector('#environment-edit-toggle');
+    if(!open)place(this.element);
     trigger.setAttribute('aria-pressed',String(open));
     if (open) {
       this.events.focus();this.weather.menu.close(); this.weather.layerMenu.close(); this.weather.showPanel(false); this.sync();
     } else if (this.element.contains(document.activeElement)) trigger.focus({preventScroll:true});
     this.element.hidden = !open;
+    if(open)anchor(this.element,trigger);
     if (open) this.element.querySelector('[aria-selected=true]').focus({preventScroll:true});
   }
   sync() {

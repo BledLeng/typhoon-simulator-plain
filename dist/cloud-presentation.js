@@ -121,13 +121,15 @@ export class CloudPresentation {
     // Called once by the map's animation frame. A slower model clock changes
     // displacement per refresh, never the number of refreshes shown.
     if (!this.current || (!force && (!this.active || now<=this.lastPaint))) return false;
+    if (!force && this.minFrameMs && now-this.lastPaint<this.minFrameMs &&
+        now<this.started+this.duration && (!this.queued || now<this.nextStart)) return false;
     if(this.queued)this.advance(now);
     this.lastPaint = now;
     this.alpha = this.duration ? Math.min(1, Math.max(0,(now-this.started)/this.duration)) : 1;
     this.active = this.alpha < 1||!!this.queued; this.serial++; return true;
   }
   draw(ctx, bounds, width, height) {
-    const dpr = Math.min(2,Math.max(1,ctx.canvas.width/width));
+    const dpr = Math.min(this.displayDpr??2,Math.max(1,ctx.canvas.width/width));
     if(this.detector&&bounds.length&&!this.noThermal){
       try{
         const thermal=this.thermal??=new ThermalView(true);

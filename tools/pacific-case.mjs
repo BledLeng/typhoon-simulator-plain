@@ -8,6 +8,7 @@ try{
   page.on('pageerror',err=>console.error(err));
   page.on('console',m=>{if(['error','warning'].includes(m.type()))console.log(m.text().slice(0,240))});
   page.setDefaultTimeout(90000);
+  await (await import('./install-test-plugins.cjs')).default(page);
   await page.goto(new URL('?case=pacific&lang=zh',process.argv[2]||'http://127.0.0.1:8786/').href);
   await page.evaluate(async()=>{
     const {WeatherSandbox}=await import('./weather.js?v=cold-towers-52');

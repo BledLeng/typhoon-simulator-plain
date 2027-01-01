@@ -1,3 +1,4 @@
+import {expandReplay} from './relief-history.js';
 import {longitudeDelta} from './geography.js';
 import {project,unproject} from './map-math.js';
 
@@ -31,7 +32,7 @@ function aligned(frame){
   return {data:out,dx,dy,weight:mesh.weight??1};
 }
 
-function reader(records){
+function reader(records,resolve=i=>records[i]){
   // The timeline holds references to every record. A WeakMap would keep
   // all 320 expanded grids alive until the whole studio closed.
   const cache=new Map();
@@ -46,7 +47,7 @@ function reader(records){
   // when the circulation contracts or jump between graticule spacings.
   const viewSpan=Math.min(...records.map(f=>f.span));
   return (j,hour)=>{
-    const a=records[j],b=records[j+1]||a,t=b.hour===a.hour?0:(hour-a.hour)/(b.hour-a.hour);
+    const a=resolve(j),b=resolve(j+1)||a,t=b.hour===a.hour?0:(hour-a.hour)/(b.hour-a.hour);
     const storm={...(t<.5?a:b).storm,lon:longitude(a.storm.lon,b.storm.lon,t)};
     for(const key of ['age','lat','wind','pressure','radius','rotation','eye','organization','eyeBand','coreRadius']){
       const x=a.storm[key],y=b.storm[key];
@@ -92,7 +93,16 @@ export function observationTimeline(records,exact=false,samplesPerHour=8){
 // just the current pair: materializing every intermediate would retain GBs
 // of cloud columns during long tracks.
 export function reliefTimeline(records){
-  const sample=reader(records);
+  const decoded=new Map();
+  const frameAt=i=>{
+    if(!records[i]?.compact)return records[i];
+    if(!decoded.has(i)){
+      if(decoded.size>=2)decoded.delete(decoded.keys().next().value);
+      decoded.set(i,expandReplay(records[i]));
+    }
+    return decoded.get(i);
+  };
+  const sample=reader(records,frameAt);
   const optics=f=>{
     if(f.inner)return f;
     const match=m=>m.id===f.storm.id;
@@ -100,12 +110,12 @@ export function reliefTimeline(records){
     return {inner:m?.inner,rmw:m?.rm};
   };
   return position=>{
-    const i=Math.floor(position),t=position-i,a=records[i],b=records[i+1];
+    const i=Math.floor(position),t=position-i,a=frameAt(i),b=frameAt(i+1);
     if(!t||!b)return a;
     const dt=b.hour-a.hour;
     // Decimated histories can contain gaps of several days. Never turn
     // those into a synthetic overpass or interpolate a storm backwards.
-    if(!(dt>0&&dt<=2.00001))return a;
+    if(!(dt>0&&dt<=12.00001))return a;
     const frame=sample(i,a.hour+t*dt);
     frame.seasonDay=a.seasonDay;
     const x=optics(a),y=optics(b);

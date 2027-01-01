@@ -60,7 +60,7 @@ async function receive({ data }) {
     }
     if(data.type==='plates'){
       try {
-        const frames=data.past ? archive?.past(data.storm.id)||[] :
+        const frames=data.past ? archive?.past(data.storm.id,data.compact)||[] :
           (archive||new CloudArchive()).read(field,details,data.storm,data.hour,observer,data.compact);
         data.port.postMessage({result:frames});
       } catch (error){ data.port.postMessage({error:String(error)}); }

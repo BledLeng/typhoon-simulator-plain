@@ -1,3 +1,4 @@
+import choose from './choose.cjs';
 // Inspect visible map pacing, not just requestAnimationFrame or worker throughput.
 // Usage: node tools/frame-pacing.mjs http://127.0.0.1:8786/ [seconds per stage]
 import {createRequire} from 'node:module';
@@ -28,7 +29,7 @@ try {
       window.live().sim.add('disturbance',lon,lat,{radius:530,wind:55,organization:.9,convection:.85,warmCore:.76,eye:.52});
   },+process.env.STORMS);
   for(const name of (process.env.STAGES||'1,6,24,pan,zoom').split(',')){
-    await page.selectOption('#time-rate',Number(name)?name:'6');
+    await choose(page,'#time-rate',Number(name)?name:'6');
     await page.waitForTimeout(650);
     if(name==='pan'){await page.mouse.move(625,395);await page.mouse.down()}
     const rows=results[name]=await page.evaluate(async({name,seconds})=>{

@@ -149,7 +149,7 @@ public final class AtlasActivity extends Activity {
     private void pickPlugin(){
         try {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT);
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true).setType("*/*"), IMPORT);
         } catch(ActivityNotFoundException e){
             if(picker!=null){picker.onReceiveValue(null);picker=null;}
             notice("没有可用的文件选择器","File picker not available.");
@@ -160,7 +160,7 @@ public final class AtlasActivity extends Activity {
         try {
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType(name.endsWith(".png") ? "image/png" : "application/octet-stream")
+                    .setType(name.endsWith(".png") ? "image/png" : name.endsWith(".csv") ? "text/csv" : "application/octet-stream")
                     .putExtra(Intent.EXTRA_TITLE,name),EXPORT);
         } catch (ActivityNotFoundException e) {
             exports.reset();
@@ -176,7 +176,15 @@ public final class AtlasActivity extends Activity {
         Uri uri = code == RESULT_OK && data != null ? data.getData() : null;
         if (uri != null && !"content".equals(uri.getScheme())) uri = null;
         if (request == IMPORT && picker != null) {
-            picker.onReceiveValue(uri == null ? null : new Uri[]{uri});
+            java.util.ArrayList<Uri> files = new java.util.ArrayList<>();
+            if (code == RESULT_OK && data != null && data.getClipData() != null) {
+                android.content.ClipData clip = data.getClipData();
+                for (int n=0; n<Math.min(32,clip.getItemCount()); n++) {
+                    Uri item = clip.getItemAt(n).getUri();
+                    if (item != null && "content".equals(item.getScheme())) files.add(item);
+                }
+            } else if (uri != null) files.add(uri);
+            picker.onReceiveValue(files.isEmpty() ? null : files.toArray(new Uri[0]));
             picker = null;
         } else if (request == EXPORT) {
             File file = exports.take();

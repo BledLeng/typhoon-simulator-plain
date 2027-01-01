@@ -16,6 +16,7 @@ const assert=require('node:assert/strict');
       await p.waitForSelector('#storm-mods button');
       return p.innerText('#system-title');
     };
+    await (await import('./install-test-plugins.cjs')).default(p);
     await p.goto(url+'?lang=zh&case=pacific');
     await p.waitForFunction(()=>+document.querySelector('#map').dataset.simulationHours>=2.2);
     await click('pause');

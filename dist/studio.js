@@ -1,7 +1,11 @@
+import {setChoices,bindMapMenu} from './game-menu.js';
+import {replayFrames} from './relief-history.js';
+import {present,dismiss,pointOf,anchorPopover} from './motion.js';
 import {say,language} from './i18n.js';
 import {android,exportDocument} from './device.js';
 import {showSupport} from './coffee.js';
-import {Mods,parseMod,modes,rates} from './mods.js';
+import {Mods,parseMod,modes,rates,MAX_FILE,MAX_INSTALLED} from './mods.js';
+import {mapArt,showDashboard} from './mod-view.js';
 import {png,loopPNG} from './loop-png.js';
 import {observationTimeline} from './observation-time.js';
 import {showSaves} from './saves.js';
@@ -15,7 +19,7 @@ const $=id=>document.getElementById(id);
 const home=$('home'),sheet=$('studio'),body=sheet.querySelector('.studio-body');
 const entry=$('storm-mods'),file=$('mod-file');
 const studioNote=sheet.querySelector('output');
-dragSheet(sheet,sheet.querySelector('header'),()=>sheet.close());
+dragSheet(sheet,sheet.querySelector('header'),()=>dismiss(sheet));
 const display=mod=>say(mod.name,mod.nameEn||mod.name);
 const msg=text=>{(sheet.open?studioNote:home.querySelector('output')).textContent=text};
 const btn=(text,fn,cls='')=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn,className:cls});
@@ -24,11 +28,11 @@ function save(blob,name){
   const link=Object.assign(document.createElement('a'),{download:name,href:URL.createObjectURL(blob)});
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
-function showSheet(name,cls=''){
+function showSheet(name,cls,source){
   resetShare();
   body.replaceChildren();studioNote.textContent='';
   $('studio-title').textContent=name;
-  sheet.className=cls;sheet.showModal();sheet.scrollTop=0;
+  sheet.className=cls;present(sheet,source);sheet.scrollTop=0;
 }
 let game,lib,active,started=false,inspected,paths;
 const root=document.documentElement;
@@ -45,8 +49,7 @@ export const refreshGlobe=()=>{if(home.open)orbit.snapshot()};
 function sync(){
   if(!game)return;
   game.previousTime=null;
-  // The built-in 2.5D viewer shares the bounded history with optional
-  // plugins. Deleting the last plugin must not discard a running track.
+  // History belongs to the simulation, even when no viewer is installed.
   game.clouds.enableArchive(true);
   game.invalidate();
 }
@@ -54,12 +57,13 @@ function localize(){
   for(const node of home.querySelectorAll('[data-en]'))node.textContent=say(node.dataset.zh,node.dataset.en);
   $('play-game').ariaLabel=started?say('返回当前地图','Return to map'):say('进入地图','Enter the map');
   $('studio-close').ariaLabel=say('关闭','Close');
+  for(const action of ['add-mod','buy-coffee'])$(action).title=$(action).textContent.trim();
   $('open-home').ariaLabel=say('返回首页','Back to home');
   inspected=undefined;
 }
 export function openHome(){
   localize();home.querySelector('output').textContent='';
-  if(!home.open)home.showModal();
+  if(!home.open){home.showModal();home.focus({preventScroll:true})}
   orbit.show(started);sync();
 }
 export function attachStudio(weather,land,coast,view){
@@ -67,7 +71,7 @@ export function attachStudio(weather,land,coast,view){
   $('manage-saves').onclick=async()=>{
     await ready;
     if(!home.open||sheet.open)return;
-    showSheet(say('存档','Saved simulations'),'saves');
+    showSheet(say('存档','Saved simulations'),'saves',$('manage-saves'));
     showSaves({game,started,view,sheet,body,msg,loaded(){
       inspected=undefined;started=true;revealMap();sheet.close();home.close();
     }});
@@ -79,6 +83,8 @@ export function attachStudio(weather,land,coast,view){
 }
 const actions=$('studio-actions');
 const share=$('studio-share');
+anchorPopover(actions,share);
+anchorPopover($('home-options'),$('home-settings'));
 let exportSheet;
 function resetShare(){
   closeShare();
@@ -120,10 +126,9 @@ function offerExport(plates,rate,stop,oneFrame){
   share.hidden=false;
   return {saveImage:still,animation:loop};
 }
-function pluginActions(run){
-  const incline={engine:'incline',name:'2.5D 视角',nameEn:'2.5D view'};
-  return [...lib?.items.values()||[],incline].map(mod=>{
-    const b=btn(mod.id==='circling.satellite'?say('卫星云图','Satellite imagery'):display(mod),()=>run(mod));
+function pluginActions(run,past=false){
+  return (lib?.active()??[]).filter(mod=>mod.engine!=='overlay'&&(!past||mod.engine!=='forecast')).map(mod=>{
+    const b=btn(mod.id==='circling.satellite'?say('卫星云图','Satellite imagery'):display(mod),e=>run(mod,pointOf(e.currentTarget)));
     b.dataset.engine=mod.engine;
     return b;
   });
@@ -158,10 +163,10 @@ export function stormActions(s){
   const id=s?.id??null;
   if(inspected===id)return;
   inspected=id;
-  const list=id==null?[]:pluginActions(mod=>openPlate(mod,id));
+  const list=id==null?[]:pluginActions((mod,source)=>openPlate(mod,id,null,source));
   if(list.length>1){
     entry.replaceChildren(btn(say('气旋观测','Observations'),()=>{
-      showSheet(say('气旋观测','Observations'),'plugin-picker');
+      showSheet(say('气旋观测','Observations'),'plugin-picker',entry.firstElementChild);
       body.append(...list);
       sync();
     }));
@@ -178,7 +183,7 @@ $('language-toggle').addEventListener('click',()=>{
   queueMicrotask(localize);
 });
 $('buy-coffee').onclick=()=>{
-  showSheet(say('请我喝杯咖啡','Buy me a coffee'),'coffee');
+  showSheet(say('请我喝杯咖啡','Buy me a coffee'),'coffee',$('buy-coffee'));
   const cup=$('buy-coffee').querySelector('svg').cloneNode(true);
   cup.classList.add('coffee-mark');
   cup.setAttribute('viewBox','-8 -8 40 40');
@@ -189,13 +194,13 @@ $('buy-coffee').onclick=()=>{
   body.append(cup,title,note);
   showSupport(body);
 };
-$('open-home').onclick=openHome;
+bindMapMenu($('map'),$('open-home'),openHome,()=>game);
 home.oncancel=e=>{
   e.preventDefault();
   if(started&&!orbit.busy)$('play-game').click();
 };
 home.onclose=()=>{if(!home.open){sync();$('map').focus({preventScroll:true})}};
-$('studio-close').onclick=()=>sheet.close();
+$('studio-close').onclick=()=>dismiss(sheet);
 sheet.oncancel=e=>{if(sheet.hasAttribute('aria-busy'))e.preventDefault()};
 sheet.onclose=()=>{
   // WebKit may deliver a previous close event after the next sheet opened.
@@ -213,13 +218,20 @@ else {
   openHome();
   if(initialTap)$('play-game').click();
 }
-const official=file=>fetch(new URL('./'+file+'.tmod',import.meta.url)).then(r=>r.text()).then(parseMod);
-const ready=Promise.all([official('official-satellite'),official('official-warm-core')])
-  .then(items=>{
-    lib=new Mods(...items);inspected=undefined;sync();
-  }).catch(()=>msg(say('插件目录不可用，请重新加载。','Cannot load plugins. Reload to retry.')));
+let artwork=null;
+function indexArtwork(){
+  artwork=mapArt(lib.active().filter(m=>m.engine==='overlay'));
+  forecastRevision++;
+}
+const ready=new Mods().load().then(library=>{
+  lib=library;indexArtwork();inspected=undefined;sync();
+});
 function changed(ok,text){
-  inspected=undefined;sync();
+  inspected=undefined;
+  game?.updateUI();
+  sync();
+  indexArtwork();
+  if(pinned&&(!lib.items.has(pinned.mod)||lib.disabled.has(pinned.mod)))clearForecast();
   if(sheet.open)manager();
   msg(ok?text:say('存储不可用，仅在本次游戏生效。','Storage unavailable. Change applies to this session only.'));
 }
@@ -233,9 +245,16 @@ function manager(){
     const row=document.createElement('div');row.className='mod-row';
     const desc=document.createElement('div'),title=document.createElement('strong'),source=document.createElement('small');
     title.textContent=display(mod);
-    source.textContent=lib.catalog.has(mod.id)?say('Circling 官方','Official · Circling'):mod.id;
+    source.textContent=lib.catalog.has(mod.id)?say('Circling 官方','Official · Circling'):(mod.author||mod.id)+(mod.version===2?' · v'+(mod.revision??1):'');
+    if(mod.description)desc.title=say(mod.description,mod.descriptionEn||mod.description);
     const mark=document.createElement('span');
     mark.className='plugin-icon';mark.setAttribute('aria-hidden','true');
+    mark.dataset.kind=mod.engine;
+    const tile=mod.engine==='incline'?'M2 9l10-5 10 5-10 5zM2 13l10 5 10-5M2 17l10 5 10-5':
+      mod.engine==='forecast'?'M4 19Q7 6 20 4M4 19Q10 18 20 10M4 19Q13 16 20 16M4 18a1 1 0 1 0 0 2a1 1 0 1 0 0-2':mod.engine==='warm-core'
+      ? 'M3 18Q5 15 8 8T16 8T21 18M7 18Q12 1 17 18M3 21H21M12 13v4'
+      : 'M2 15l5-5 7 7-5 5zM10 7l5-5 7 7-5 5zM7 10l3-3m4 10 3-3M5 5l3 3M3 4a4 4 0 0 0 4-2m10 18a4 4 0 0 0 3-3M18 22a6 6 0 0 0 4-4';
+    mark.innerHTML='<svg viewBox="0 0 24 24"><path d="'+tile+'"/></svg>';
     desc.append(mark,title,source);
     const del=btn(say('删除','Remove'),()=>{
       const cancel=btn(say('取消','Cancel'),manager);
@@ -244,41 +263,64 @@ function manager(){
       },'remove'));
       cancel.focus();
     },'remove');
-    row.append(desc,btn(say('导出','Export'),()=>save(new Blob([JSON.stringify(mod,null,2)],{type:'application/octet-stream'}),mod.id+'.tmod')),del);
+    const download=btn(say('导出','Export'),()=>save(new Blob([JSON.stringify(mod)],{type:'application/octet-stream'}),mod.id+'.tmod'));
+    for(const control of [download,del]){
+      control.classList.add('quick-action');
+      control.title=control.textContent+' · '+title.textContent;
+      control.setAttribute('aria-label',control.title);
+    }
+    download.replaceChildren($('studio-share').querySelector('svg').cloneNode(true));
+    del.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4q0-2 2-2h2q2 0 2 2v2M5 6l1 13q.2 2 2 2h8q1.8 0 2-2l1-13M10 10v7m4-7v7"/></svg>';
+    const on=!lib.disabled.has(mod.id);
+    const enabled=document.createElement('input');
+    enabled.type='checkbox';enabled.setAttribute('role','switch');
+    enabled.setAttribute('aria-label',title.textContent);enabled.checked=on;
+    enabled.onchange=()=>changed(lib.toggle(mod.id),enabled.checked?say('已启用。','Enabled.'):say('已停用。','Disabled.'));
+    const holder=document.createElement('span');
+    holder.className='mod-toggle';holder.append(enabled);
+    row.append(desc,holder,download,del);
     body.append(row);
   }
   menu.append(btn(say('添加插件','Add plugin'),()=>file.click(),'primary'));
-  for(const item of lib.catalog.values())if(!lib.items.has(item.id))menu.append(btn(say('恢复 · ','Restore · ')+display(item),()=>{
-    try{changed(lib.add(item),say('已恢复。','Restored.'))}catch{msg(say('插件已满。','Plugin limit reached.'))}
-  }));
   const info=document.createElement('small');
-  info.textContent=say('支持卫星云图及暖心分析 .tmod 插件，仅保存在此设备。','Satellite and warm-core .tmod plugins are saved on this device.');
+  info.textContent=lib.items.size
+    ?say('插件仅保存在此设备。','Plugins stay on this device.')
+    :say('暂无插件。选择一个或多个 .tmod 文件添加，官方插件也可单独导入。','No plugins yet. Choose one or more .tmod files. Official plugins are available separately.');
   body.append(info);
 }
 $('manage-mods').onclick=async()=>{
   await ready;if(!lib||!home.open)return;
-  showSheet(say('管理插件','Plugins'),'plugins');manager();
+  showSheet(say('管理插件','Plugins'),'plugins',$('manage-mods'));manager();
 };
 $('add-mod').onclick=()=>file.click();
 file.onchange=async()=>{
-  const f=file.files[0];file.value='';if(!f)return;
+  const files=Array.from(file.files);file.value='';if(!files.length)return;
   await ready;
-  try{
-    if(!/\.tmod$/i.test(f.name)||f.size>16384)throw Error('format');
-    const mod=parseMod(await f.text());
-    changed(lib.add(mod),say('已添加：','Added: ')+display(mod));
-  }catch(e){
-    msg(e.message==='exists'?say('此插件已安装。','Already installed.'):
-      e.message==='limit'?say('最多安装 12 个插件。','Up to 12 plugins.'):
-      say('无法添加。请检查 .tmod 格式或版本。','Check the .tmod file format and version.'));
+  let success=0,problem='',last='';
+  for(const f of files.slice(0,MAX_INSTALLED)){
+    try{
+      if(!/\.tmod$/i.test(f.name)||f.size>MAX_FILE)throw Error('format');
+      const mod=parseMod(await f.text());
+      const update=lib.items.has(mod.id);
+      await lib.add(mod,false);
+      last=(update?say('已更新：','Updated: '):say('已添加：','Added: '))+display(mod);
+      success++;
+    }catch(e){
+      problem=e.message==='exists'?say('此插件已安装。','Already installed.'):
+        e.message==='limit'?say('最多安装 32 个插件。','Up to 32 plugins.'):
+        say('无法添加。请检查 .tmod 格式或版本。','Check the .tmod file format and version.');
+    }
   }
+  if(!success){msg(problem);return}
+  const report=files.length===1?last:say('已导入 '+success+' / '+files.length,'Imported '+success+' / '+files.length);
+  changed(lib.save(),report+(problem?' · '+problem:''));
 };
 
-export async function openTrack(id,slot){
+export async function openTrack(id,slot,source){
   if(sheet.open)return;
   active=new AbortController();
   const {signal}=active;
-  showSheet(say('历史路径','Storm track'),'track');sync();
+  showSheet(say('历史路径','Storm track'),'track',source);sync();
   msg(say('正在读取路径…','Loading track…'));
   try{
     await ready;
@@ -321,8 +363,10 @@ export async function openTrack(id,slot){
     for(let i=1;i<sample.length;i++)if(sample[i].storm.wind>sample[best].storm.wind)best=i;
     bar.value=best;bar.oninput=paint;paint();
     sliders(body,signal);
-    if(frames.length)$('history-tools').append(...pluginActions(mod=>
-      openPlate(mod,id,{storm:s,frames,index:bar.valueAsNumber,slot})));
+    const historyTools=$('history-tools');
+    if(frames.length)historyTools.append(...pluginActions((mod,source)=>
+      openPlate(mod,id,{storm:s,frames,index:bar.valueAsNumber,slot,entry:saved?.atmosphere.history?.get(id)},source),true));
+    historyTools.hidden=!historyTools.childElementCount;
     msg(!track.length?say('这份旧存档没有保留路径。','Track not recorded in this save.'):
       !frames.length?say('仅存路径，没有可用的历史云图。','Track only. No satellite frames retained.'):
       say('已保留 '+frames.length+' 个观测时刻，可点选路径。',frames.length+' observations. Select a point on the track.'));
@@ -331,22 +375,75 @@ export async function openTrack(id,slot){
   }
 }
 
-async function openPlate(mod,id,history=null){
+// One issued outlook at a time. It belongs to this simulation object,
+// not to the next save loaded in the same window or to an identical ID.
+let pinned=null;
+const clearButton=btn('',clearForecast,'surface');
+clearButton.id='clear-forecast';clearButton.hidden=true;
+document.querySelector('.map-shell').append(clearButton);
+// At compact sizes the forecast badge shares the column above the time
+// controls with the legend. Watch the latter only while a track is pinned.
+const legendSize=new ResizeObserver(([e])=>{
+  const h=e.borderBoxSize?.[0]?.blockSize??e.target.offsetHeight;
+  clearButton.style.setProperty('--legend-gap',h?h+9+'px':'0px');
+});
+export let forecastRevision=0;
+function clearForecast(){
+  legendSize.disconnect();
+  pinned=null;clearButton.hidden=true;forecastRevision++;game?.invalidate();
+}
+export function drawForecast(c,camera,width,height){
+  // Saved overlays can load before the first terrain frame has a weather model.
+  if(!game)return;
+  if(artwork&&!game.clouds.hideInfo)artwork(c,camera,width,height);
+  if(!pinned)return;
+  const elapsed=game.sim.hours-pinned.route.hour;
+  if(pinned.sim!==game.sim||elapsed>120||elapsed<0){clearForecast();return}
+  clearButton.hidden=game.clouds.hideInfo;
+  if(!clearButton.hidden)pinned.paint(c,camera,width,height);
+}
+function pinForecast(mod,route,paint,member){
+  pinned={route,paint,sim:game.sim,mod:mod.id};
+  legendSize.observe($('satellite-scale'));
+  const name=(route.storm.trackCode||'#'+route.storm.id)+(member?' · #'+String(member).padStart(2,'0'):'');
+  clearButton.textContent=say('预报 · ','Outlook · ')+name+'   ×';
+  clearButton.ariaLabel=say('移除预报路径','Remove forecast track')+' · '+name;
+  clearButton.hidden=false;forecastRevision++;
+  dismiss(sheet);game.invalidate();
+}
+async function openPlate(mod,id,history=null,source){
+  if(lib?.items.get(mod.id)!==mod||lib.disabled.has(mod.id))return;
   const s=history?.storm??game.sim.systems.find(s=>s.id===id);
   if(!s||(!history&&sheet.open&&!sheet.classList.contains('plugin-picker')))return;
   if(history)active?.abort();
   active=new AbortController();
   const {signal}=active;
   const analysis=mod.engine!=='satellite';
-  showSheet(display(mod),analysis?'observatory '+mod.engine:'plates');sync();
+  showSheet(display(mod),analysis?'observatory '+mod.engine:'plates',source);sync();
   msg(say('已暂停 · 正在读取云场…','Paused · Reading observations…'));
   try{
+    if(mod.engine==='dashboard'){
+      const path=pathOf(s).slice();
+      if(s.endHour==null&&path.length)path[path.length-1]=[s.lon,s.lat,s.wind,game.sim.hours,s.pressure];
+      showDashboard({mod,path,s,body,save,msg,sliders,signal});
+      return;
+    }
+    if(mod.engine==='forecast'){
+      msg(say('正在准备预测…','Preparing forecast…'));
+      const {analyze}=await import('./forecast-analysis.js');
+      if(signal.aborted)return;
+      await analyze({mod,s,game,signal,body,paths,save,msg,share,actions,onShare:fn=>{exportSheet=fn},
+        pin:(route,paint,member)=>pinForecast(mod,route,paint,member)});
+      return;
+    }
     if(analysis){
+      const relief=mod.engine==='incline'&&history;
       const [{observe},frames]=await Promise.all([
-        import('./observatory.js'),history?.frames??game.clouds.observations(s,false,mod.engine)
+        import('./observatory.js'),relief?(history.entry?replayFrames(history.entry):game.clouds.observations(s,true,'incline')):
+          history?.frames??game.clouds.observations(s,false,mod.engine)
       ]);
       if(signal.aborted)return;
-      await observe({mod,s,frames,index:history?.index??frames.length-1,signal,body,paths,save,msg,share,actions,sliders,
+      await observe({mod,s,frames,index:relief?Math.max(0,frames.findIndex(f=>f.hour>=history.frames[history.index].hour)):(history?.index??frames.length-1),signal,body,paths,save,msg,share,actions,sliders,
         title:$('studio-title'),onShare:fn=>{exportSheet=fn}});
       return;
     }
@@ -363,7 +460,7 @@ async function openPlate(mod,id,history=null){
       '<div class="choices"></div><div class="field"><div class="row"><label for="obs-time">'+say('活动周期','Storm lifetime')+
       '</label><output id="obs-hour"></output></div>'+
       '<div class="transport"><button id="obs-play"></button><input id="obs-time" type="range" min="0" step="1">'+
-      '<select id="obs-rate" aria-label="'+say('帧率','Frame rate')+'"></select></div></div>'+
+      '<button type="button" id="obs-rate" aria-label="'+say('帧率','Frame rate')+'"></button></div></div>'+
       '<div class="field advisory"><div class="row"><strong>'+say('参考风压','Advisory values')+'</strong><button id="auto-values">'+say('自动填写','Auto-fill')+'</button></div>'+
       '<button id="edit-advisory" aria-expanded="false" aria-controls="manual-values"></button>'+
       '<div id="manual-values" hidden><div class="inputs"><label>'+say('风速','Wind')+' · kt<input id="obs-wind" required type="number" min="0" step="0.1"></label>'+
@@ -388,7 +485,7 @@ async function openPlate(mod,id,history=null){
     const replayKey=JSON.stringify([history?.slot?.id??null,id,mod.id]);
     const memory=game.clouds.replayRates;
     const preferred=memory.get(replayKey)??mod.fps;
-    for(const fps of rates)rate.add(new Option(fps+' fps',fps,false,fps===preferred));
+    setChoices(rate,rates.map(fps=>[fps,fps+' fps']),preferred);
     const buttons=mod.products.map(key=>{
       const b=btn(say(...modes[key]),()=>{layer=key;paint(false)});
       body.querySelector('.choices').append(b);return b;

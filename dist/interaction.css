@@ -4,8 +4,8 @@
 .segmented > .segment-fill {
   display:block;position:absolute;pointer-events:none;z-index:-1;
   left:0;top:0;transform:translate(var(--sx),var(--sy));
-  width:var(--sw);height:var(--sh);border-radius:inherit;
-  background:var(--tile);box-shadow:0 1px 5px #10243720;
+  width:var(--sw);height:var(--sh);border-radius:999px;
+  background:rgba(250,252,255,.96);box-shadow:inset 0 0 0 .75px #36577d52,0 1px 4px #10243724;
 }
 #products.segmented button:is([aria-pressed=true],.active),
 #studio .segmented.choices [aria-pressed=true],
@@ -24,6 +24,8 @@
 #environment-editor #clear-events:disabled {display:none}
 #products button,.choices button,#environment-editor nav button {touch-action:pan-y}
 button,select,input[type=range] {-webkit-tap-highlight-color:transparent}
+button img {-webkit-user-drag:none}
+button,summary {-webkit-user-select:none;user-select:none}
 #studio.plates {min-height:min(620px,90dvh)}
 #studio.plates .studio-notice:empty {display:none}
 #studio.plates .studio-notice {font-size:12px}
@@ -34,7 +36,7 @@ button,select,input[type=range] {-webkit-tap-highlight-color:transparent}
 .plate-grid #obs-rate {border:0;border-radius:99px;appearance:none;
   padding:0 10px;color:var(--accent);background:var(--active);text-align:center}
 .plate-grid .transport {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;margin-top:5px}
-#studio .transport #obs-play {width:46px;padding:0;background:var(--active);font-size:0}
+#studio .transport #obs-play {width:52px;border-radius:22px;padding:0;background:var(--active);font-size:0}
 #obs-play::before {content:"";display:inline-block;background:currentColor;width:14px;height:16px;
   clip-path:polygon(8% 0,100% 50%,8% 100%);vertical-align:middle}
 #obs-play.playing::before {clip-path:polygon(0 0,36% 0,36% 100%,64% 100%,64% 0,100% 0,100% 100%,0 100%)}
@@ -59,21 +61,21 @@ button,select,input[type=range] {-webkit-tap-highlight-color:transparent}
   }
   .segmented > .segment-fill {transition:transform .21s var(--snap),width .21s var(--snap)}
   .segmented.relayout > .segment-fill {transition:none}
-  #studio,#environment-editor {transition:translate .23s var(--settle)}
+  #sim-calendar::after {transition:transform .24s var(--snap)}
 }
 /* Press feedback is tonal, independent of hover and selected state. */
 button:active:not(:disabled),#home button:active:not(:disabled),summary:active {
   filter:brightness(.76);box-shadow:inset 0 0 0 100vmax rgb(0 0 0 / 10%);
 }
 input[type=range] {
-  appearance:none;-webkit-appearance:none;
+  appearance:none;-webkit-appearance:none;touch-action:pan-y;
   background:transparent;min-height:32px;
 }
 .range-slot {display:grid;min-width:0;align-items:center}
 .range-slot > input {grid-area:1/1;position:relative}
 .range-slot::before {
   content:"";grid-area:1/1;height:6px;margin-top:3px;pointer-events:none;
-  background:linear-gradient(to right,var(--action) 0 var(--fill),var(--well) var(--fill) 100%);
+  background:linear-gradient(to right,var(--action) 0 var(--fill),var(--rail,#738499) var(--fill) 100%);
   clip-path:var(--track-shape);border-radius:99px;
 }
 .plate-grid .range-slot::before,.range-slot:has(#history-time)::before {margin-top:0}
@@ -81,19 +83,23 @@ input[type=range] {
 input[type=range]::-webkit-slider-runnable-track {background:transparent;height:6px}
 input[type=range]::-moz-range-track {background:transparent;height:6px}
 input[type=range]::-webkit-slider-thumb {
-  -webkit-appearance:none;appearance:none;margin-top:-9px;width:29px;height:24px;
-  border-radius:99px;background:white;box-shadow:0 0 0 .5px #0e1c3214,0 2px 6px #0e203832;
+  -webkit-appearance:none;appearance:none;margin-top:-8px;width:34px;height:22px;
+  border-radius:99px;background:white;box-shadow:inset 0 0 0 1px #405e82a6,0 1px 3px #0e203835;
 }
-input[type=range]::-moz-range-thumb {width:29px;height:24px;border:0;border-radius:99px;background:white;box-shadow:0 0 0 .5px #0e1c3214,0 2px 6px #0e203832}
+input[type=range]::-moz-range-thumb {width:34px;height:22px;border:0;border-radius:99px;background:white;box-shadow:inset 0 0 0 1px #405e82a6,0 1px 3px #0e203835}
 @media (prefers-reduced-motion:no-preference){
-  input[type=range]::-webkit-slider-thumb {transition:scale .16s var(--snap)}
-  input[type=range]:active::-webkit-slider-thumb {scale:1.12 1.08}
+  input[type=range]::-webkit-slider-thumb {transition:scale .25s cubic-bezier(.18,.72,.28,1.18)}
+  input[type=range]:active::-webkit-slider-thumb {scale:1.1;transition:scale .12s ease-out}
+  input[type=range]::-moz-range-thumb {transition:scale .25s cubic-bezier(.18,.72,.28,1.18)}
+  input[type=range]:active::-moz-range-thumb {scale:1.1;transition:scale .12s ease-out}
+  .ticks i {transition:scale .25s cubic-bezier(.18,.72,.28,1.18)}
+  .timeline:has(#day-time:active) .ticks i {scale:1.22;transition:scale .12s ease-out}
 }
 @media(forced-colors:none){
   input[type=range]::-webkit-slider-thumb {border-shape:var(--thumb-shape) border-box}
   input[type=range]::-moz-range-thumb {clip-path:var(--thumb-shape)}
   @supports not (border-shape:path("M0 0L1 1Z") border-box){
-    .range-slot > input {filter:drop-shadow(0 2px 3px #0e203832)}
+    .range-slot > input:not([data-uikit-slider]) {filter:drop-shadow(0 1px 2px #0e203832)}
     input[type=range]::-webkit-slider-thumb {clip-path:var(--thumb-shape)}
   }
 }
@@ -167,14 +173,14 @@ input[type=range]::-moz-range-thumb {width:29px;height:24px;border:0;border-radi
 
 /* A stationary readout under the map toolbar. Only details scroll. */
 #environment-panel {
-  position:absolute;inset:calc(var(--top) + 62px) var(--right) auto var(--left);
+  position:absolute;inset:calc(var(--top) + var(--tool) + 10px) var(--right) auto var(--left);
   margin-inline:auto;width:min(790px,calc(100% - var(--left) - var(--right)));padding:5px 7px;
   border-radius:26px;overflow:hidden;
 }
 .inspector-content {
   display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(275px,43%) auto auto;
   gap:3px;max-height:calc(100dvh - var(--top) - var(--bottom) - 180px);
-  grid-template-rows:auto minmax(0,1fr);
+  grid-template-rows:auto minmax(0,var(--details,1fr));
 }
 #environment-panel .panel-title {display:contents}
 #environment-panel .panel-title button,#studio header button {
@@ -188,9 +194,14 @@ input[type=range]::-moz-range-thumb {width:29px;height:24px;border:0;border-radi
 #environment-panel .panel-title #storm-mods {display:flex;margin:0;max-width:140px;overflow:auto;scrollbar-width:none}
 #environment-panel .panel-title #storm-mods button {width:auto;min-width:100%;padding:0 9px;white-space:nowrap;color:var(--accent);font-size:13px;border-radius:18px}
 #expand-storm svg {flex:none;width:15px;height:15px;color:var(--muted)}
-#expand-storm[aria-expanded=true] svg {transform:rotate(180deg)}
-#system-title {font-size:15px;line-height:1.25;overflow-wrap:anywhere;display:-webkit-box;
-  -webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-wrap:balance}
+#expand-storm[aria-expanded=true] .disclosure {transform:rotate(180deg)}
+#expand-storm .vortex {width:30px;height:30px;color:var(--accent);margin-right:3px}
+#system-title {display:block;min-width:0;font-size:16px;font-weight:610;line-height:1.25}
+#system-title i {display:none}
+#system-title :is(span,small) {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#system-title small {font-size:12px;font-weight:490;color:var(--muted);margin-top:2px}
+#system-title small:empty {display:none}
+@media(max-width:420px) {#expand-storm .vortex {display:none}}
 #environment-panel .panel-title #expand-storm {min-height:44px;padding-block:2px}
 #studio h2 {line-height:1.2;text-wrap:balance}
 #studio.plates #obs-note {min-height:1.5em;display:block}
@@ -233,7 +244,7 @@ input[type=range]::-moz-range-thumb {width:29px;height:24px;border:0;border-radi
 .spawn-size[inert] {opacity:.45}
 @media(max-width:760px){
   #environment-panel {width:min(480px,calc(100% - var(--left) - var(--right)))}
-  .inspector-content {grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto minmax(0,1fr);
+  .inspector-content {grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto minmax(0,var(--details,1fr));
     max-height:calc(100dvh - var(--top) - var(--bottom) - 224px)}
   #environment-panel #system-metrics {grid-row:2;grid-column:1/-1;margin:0 0 6px}
   #system-title {font-size:14px}

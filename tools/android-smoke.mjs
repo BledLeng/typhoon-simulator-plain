@@ -4,14 +4,16 @@ import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(import.meta.url)('playwright');
-const apk=process.argv[2]||'android/dist/Circling-1.0.22.apk';
+const apk=process.argv[2]||'android/dist/Circling-1.0.23.apk';
 const origin='https://appassets.androidplatform.net';
 const files=new Set(execFileSync('unzip',['-Z1',apk],{encoding:'utf8'}).split('\n'));
 // The standalone engine needs its native code and memory-mappable Chromium data.
 assert.ok(files.has('lib/arm64-v8a/libopenwebview.so'),'missing standalone Chromium');
 assert.ok(![...files].some(path=>/\/libWPE/i.test(path)),'unexpected WebKit library');
-for(const name of ['thunder.wav','official-warm-core.tmod','warm-core.js','slant-render.js'])
+for(const name of ['thunder.wav','cities.js','places.generated.js','mod-view.js','forecast-worker.js','forecast-members.js',
+  'control-tracking.js','relief-history.js','game-menu.js','warm-core.js','slant-render.js'])
   assert.ok(files.has('assets/'+name),'missing gameplay asset: '+name);
+assert.ok(![...files].some(f=>f.endsWith('.tmod')),'optional plugins were bundled');
 const stored=new Set(execFileSync('unzip',['-lv',apk],{encoding:'utf8',maxBuffer:8*1024*1024})
   .split('\n').filter(line=>/^\s*\d+\s+Stored\s/.test(line)).map(line=>line.trim().split(/\s+/).at(-1)));
 for(const name of ['icudtl.dat','resources.pak','chrome_100_percent.pak','snapshot_blob_64.bin','v8_context_snapshot_64.bin']){
@@ -53,6 +55,7 @@ try{
     await p.evaluate(i=>window.circlingInsets(...i),[l*2,t*2,r*2,b*2]);
     await settle();
   };
+  await (await import('./install-test-plugins.cjs')).default(p);
   await p.goto(origin+'/index.html?lang=zh');
   await p.waitForFunction(()=>!!window.circlingBack&&document.querySelector('#map').dataset.ready);
   await size(390,844);await shot('home');
@@ -200,9 +203,27 @@ await p.tap('#environment-edit-toggle');await p.tap('#tab-2');await shot('settin
   await touch('touchMove',[axis.x+axis.width*.6,axis.y+12]);await touch('touchEnd');
   await p.tap('#clear-stop');
   await p.tap('#find');await p.fill('#query','01W');await p.tap('#matches button');
-  for(const name of ['warm-core','incline']){
+  for(const name of ['warm-core','forecast','incline']){
     await p.tap('#storm-mods button');await p.tap('#studio.plugin-picker [data-engine="'+name+'"]');
-    if(name==='warm-core'){
+    if(name==='forecast'){
+      await p.waitForSelector('#forecast-map[data-product=track][data-members="50"]');
+      assert.equal(await p.locator('.member-list button').count(),50);
+      await p.tap('.member-list button[data-member="2"]');
+      await p.tap('[data-mode=members]');await p.waitForSelector('#forecast-map[data-product=members]');
+      assert.equal(await p.getAttribute('#forecast-map','data-member'),'2');
+      await settle();
+      const roster=p.locator('.member-list'),box=await roster.boundingBox();
+      const plot=await p.locator('#forecast-map').boundingBox();
+      const x=box.x+box.width/2,y=box.y+box.height*.85;
+      await touch('touchStart',[x,y]);
+      for(let k=1;k<=5;k++)await touch('touchMove',[x,y-k*box.height*.12]);
+      await touch('touchEnd');await settle();
+      assert.ok(await roster.evaluate(el=>el.scrollTop>0));
+      assert.deepEqual(await p.locator('#forecast-map').boundingBox(),plot);
+      assert.equal(await p.getAttribute('#forecast-map','data-member'),'2');
+      await p.tap('.member-heading button');
+      assert.equal(await p.getAttribute('#forecast-map','data-member'),null);
+    }else if(name==='warm-core'){
       await p.waitForSelector('.scan-stage canvas[data-product=atms]');
       await p.tap('.reading .choices button:nth-child(2)');
       await p.waitForSelector('.scan-stage canvas[data-product=amsu]');

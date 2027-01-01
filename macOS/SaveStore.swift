@@ -8,7 +8,9 @@ final class SaveStore: NSObject, WKScriptMessageHandlerWithReply {
     private let queue = DispatchQueue(label: "Circling.checkpoints", qos: .userInitiated)
     private let fm = FileManager.default
     private let chunk = 768 * 1024
-    private let limit = 128 * 1024 * 1024
+    // One slot may contain both live and recently retired cloud archives.
+    // Keep a bound, with room for the extra visible-only replay tier.
+    private let limit = 256 * 1024 * 1024
     private var pending: UUID?
 
     init(testing: Bool) {

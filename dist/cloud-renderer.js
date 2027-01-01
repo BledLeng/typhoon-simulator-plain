@@ -15,7 +15,7 @@ import {winterTerrain} from './cold-surge.js';
 import {surfaceSnapshot,winterProbe} from './snow.js';
 import {windField,windPixels} from './wind-field.js';
 import {drawWindNests} from './wind-view.js';
-import { mapLabel } from './map-cartography.js';
+import { stormCaption } from './map-cartography.js';
 import { systemLabel, isHighLatitudeSystem, visibleSystem, toKnots, destination } from './simulation.js?v=eye-42';
 import { circulationState, polarBoundary } from './circulation.js';
 import { drawWrappedContour } from './wind-contour.js';
@@ -80,7 +80,7 @@ export class CloudRenderer {
     else this.archive=enabled?new CloudArchive():null;
   }
   async observations(storm,past=false,compact=false){
-    if(past)return this.worker?this.request({type:'plates',past:true,storm:{id:storm.id}}):this.archive?.past(storm.id)||[];
+    if(past)return this.worker?this.request({type:'plates',past:true,storm:{id:storm.id},compact}):this.archive?.past(storm.id,compact)||[];
     await this.flush();
     const hour=this.simulation.hours;
     if(!this.worker)return (this.archive||new CloudArchive()).read(this.fallback,this.details,storm,hour,this.cpuSky,compact);
@@ -411,17 +411,14 @@ export class CloudRenderer {
       // Keep the eye unobstructed; hit testing still uses the circulation centre.
       const label = t(trackLabel(s)) + ' · ' + stormText(systemLabel(s));
       const wind = Math.round(toKnots(s.wind))+' kt'+(s.absorbedBy ? say(' · 正被吞并',' · merging') : s.fuji>.1 ? say(' · 双涡作用',' · binary interaction') : '');
-      const left = p.x > width*.5 && width-p.x < 264;
-      const align = left ? 'right' : 'left';
-      const x = p.x+(left ? -18 : 18);
-      mapLabel(context,label,x,p.y-7,12,{color:'#fff',align,weight:650});
-      mapLabel(context,wind,x,p.y+10,11,{color:'#d7fffa',align});
+      stormCaption(context,label,wind,p,width);
       if (selected && simulation.heading !== null) {
         context.beginPath(); context.moveTo(p.x + Math.cos(simulation.heading) * 28, p.y - Math.sin(simulation.heading) * 28);
         context.lineTo(p.x + Math.cos(simulation.heading) * 54, p.y - Math.sin(simulation.heading) * 54);
         context.strokeStyle = '#fff1a9'; context.lineWidth = 2; context.stroke();
       }
     }
+    return visible;
   }
   drawRings(ctx, storm, project, scale, width) {
     // Cache geodesic vertices while only cloud interpolation/camera changes.

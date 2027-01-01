@@ -43,6 +43,7 @@ try{
     await p.mouse.move(x+dx,y+dy,{steps:12});
     await p.mouse.up();
   };
+  await (await import('./install-test-plugins.cjs')).default(p);
   await p.goto(url+'?lang=zh&case=pacific');
   await p.waitForFunction(()=>Number(document.querySelector('#map').dataset.simulationHours)>.65);
   await click('#pause');await still('map-zh');

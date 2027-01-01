@@ -1,3 +1,4 @@
+import {setChoices,setChoice} from './game-menu.js';
 import {say,t} from './i18n.js';
 import {toKnots} from './cyclone-grades.js';
 import {canReview,advisoryName,gradesFor,poolFor,modelGrade,currentBulletin,publish} from './agency.js';
@@ -29,7 +30,7 @@ export function createDesk(panel,show){
       </div>
       <form id="issue-form">
         <div class="inset-group">
-          <label class="choice-row"><span>${say('等级','Grade')}</span><select id="grade"></select></label>
+          <label class="choice-row"><span>${say('等级','Grade')}</span><button type="button" id="grade" aria-label="${say('等级','Grade')}"></button></label>
           <div class="choice-row" id="assigned-name" hidden><span></span><strong aria-live="polite"></strong></div>
         </div>
         <div class="name-actions">
@@ -44,14 +45,10 @@ export function createDesk(panel,show){
     $('#current-pressure').textContent=storm.pressure.toFixed(1);
     $('#suggestion').textContent=say('模型建议：','Model: ')+t(recommended);
     const level=$('#grade'),name=$('#assigned-name'),send=$('#issue');
-    for(const grade of grades){
-      const suffix=grade.minKnots?' · '+grade.minKnots+' kt+':'';
-      level.add(new Option(t(grade.name)+suffix,grade.name));
-    }
-    // The last decision remains selected until explicitly replaced.
-    level.value=grades.some(g=>g.name===last?.grade)?last.grade:recommended;
+    setChoices(level,grades.map(g=>[g.name,t(g.name)+(g.minKnots?' · '+g.minKnots+' kt+':'')]),
+      grades.some(g=>g.name===last?.grade)?last.grade:recommended);
     const change=()=>{
-      const option=grades[level.selectedIndex];
+      const index=grades.findIndex(g=>g.name===level.value),option=grades[index];
       if(!option){send.disabled=true;return}
       const assigned=advisoryName(sim,storm,option);
       name.hidden=!assigned;
@@ -59,15 +56,15 @@ export function createDesk(panel,show){
       name.lastElementChild.textContent=assigned;
       const previous=last?grades.findIndex(g=>g.name===last.grade):-1;
       const button=previous<0?say('发布定级','Issue advisory'):
-        level.selectedIndex>previous?say('升级为','Upgrade to'):
-        level.selectedIndex<previous?say('降级为','Downgrade to'):
+        index>previous?say('升级为','Upgrade to'):
+        index<previous?say('降级为','Downgrade to'):
         say('维持','Maintain');
       send.textContent=button+' · '+t(option.name);
       send.disabled=!!last&&last.hour===sim.hours&&option.name===last.grade&&assigned===last.name;
       $('#adopt-grade').disabled=option.name===recommended;
     };
     level.onchange=change;
-    $('#adopt-grade').onclick=()=>{level.value=recommended;change()};
+    $('#adopt-grade').onclick=()=>{setChoice(level,recommended);change()};
     change();
     if(last){
       $('#issued').hidden=false;

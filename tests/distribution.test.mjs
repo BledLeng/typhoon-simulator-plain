@@ -6,16 +6,36 @@ import {Mods,parseMod} from '../dist/mods.js';
 
 const plugin=path=>parseMod(readFileSync(new URL(path,import.meta.url),'utf8'));
 
-test('published two-channel .tmod is importable alongside the official preset',()=>{
-  const mods=new Mods(plugin('../dist/official-satellite.tmod'));
+test('2.5D is an optional validated viewer, not a default observation',async()=>{
+  const library=new Mods();
+  const mod=plugin('../plugins/official-incline.tmod');
+  assert.deepEqual(library.active(),[]);
+  await library.add(mod,false);
+  assert.deepEqual(library.active(),[mod]);
+  assert.ok(library.catalog.has(mod.id));
+  assert.throws(()=>parseMod(JSON.stringify({...mod,products:['track']})),/format/);
+  assert.throws(()=>parseMod(JSON.stringify({...mod,fps:4})),/format/);
+  await assert.rejects(()=>new Mods().add({...mod,name:'Replacement'},false),/reserved/);
+  library.toggle(mod.id);
+  assert.deepEqual(library.active(),[]);
+  library.toggle(mod.id);
+  assert.equal(library.active().length,1);
+  library.remove(mod.id);
+  assert.deepEqual(library.active(),[]);
+});
+
+test('published two-channel .tmod is importable alongside the official preset',async()=>{
+  const mods=new Mods();
+  assert.equal(mods.items.size,0);
+  await mods.add(plugin('../plugins/official-satellite.tmod'),false);
   const mod=plugin('../examples/wide-ir.tmod');
-  assert.equal(mods.add(mod,false),true);
+  assert.equal(await mods.add(mod,false),true);
   assert.equal(mods.items.size,2);
   assert.deepEqual(mod.products,['ir-ott','ir-rbtop']);
   assert.equal(mod.fps,6);
   assert.equal(mod.extent,1.25);
-  assert.throws(()=>mods.add(mod,false),/exists/);
-  assert.throws(()=>mods.add({...mod,id:'circling.someone'},false),/reserved/);
+  await assert.rejects(()=>mods.add(mod,false),/exists/);
+  await assert.rejects(()=>mods.add({...mod,id:'circling.someone'},false),/reserved/);
   for(const bad of [{script:'code'},{fps:9},{products:['cloud','cloud']},{extent:0.2}]){
     assert.throws(()=>parseMod(JSON.stringify({...mod,...bad})),/format/);
   }

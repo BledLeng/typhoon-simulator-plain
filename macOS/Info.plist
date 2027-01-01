@@ -4,8 +4,8 @@
 <key>CFBundleExecutable</key><string>Circling</string>
 <key>CFBundleIdentifier</key><string>com.bledleng.circling.atlas</string>
 <key>CFBundleName</key><string>Circling</string>
-<key>CFBundleVersion</key><string>40</string>
-<key>CFBundleShortVersionString</key><string>1.0.22</string>
+<key>CFBundleVersion</key><string>54</string>
+<key>CFBundleShortVersionString</key><string>1.0.23</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Circling.icns</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

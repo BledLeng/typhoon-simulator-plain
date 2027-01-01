@@ -1,3 +1,5 @@
+import {setChoices} from './game-menu.js';
+import {present,dismiss,keep,retire,place} from './motion.js';
 import {say,t,language,stormText} from './i18n.js';
 import {prefs,savePrefs,clampWidth} from './preferences.js';
 import {setAgency,canReview,currentBulletin,modelGrade} from './agency.js';
@@ -23,7 +25,7 @@ document.body.insertAdjacentHTML('beforeend',`
     <div class="task-content">
       <div class="inset-group">
         <label class="choice-row"><i class="badge indigo">${globe}</i><span id="language-caption"></span>
-        <select id="pref-language"><option value="en" lang="en">English</option><option value="zh" lang="zh">简体中文</option></select></label>
+        <button id="pref-language" type="button" aria-labelledby="language-caption"></button></label>
         ${toggle('split',side,'blue')}
       </div>
       <h3 id="simulation-caption"></h3>
@@ -53,21 +55,21 @@ function setBlocked(){
   root.toggleAttribute('data-sheet',open);
   if(game){game.previousTime=null;game.invalidate()}
 }
-function show(el){
+function show(el,source=$('review-storm')){
   game?.menu?.close();game?.layerMenu?.close();
-  el.showModal();setBlocked();
+  present(el,source);setBlocked();
   el.querySelector('.task-content').scrollTop=0;
 }
 for(const el of [settings,$('bulletin')]){
-  el.querySelector('.dismiss').onclick=()=>el.close();
+  el.querySelector('.dismiss').onclick=()=>dismiss(el);
   el.onclose=setBlocked;
-  dragSheet(el,el.querySelector('header'),()=>el.close());
+  dragSheet(el,el.querySelector('header'),()=>dismiss(el));
 }
 const desk=createDesk($('bulletin'),show);
-function openSettings(){
+function openSettings(event){
   if(document.querySelector('dialog[open]:not(#home)')||$('home').inert)return;
   localize();
-  show(settings);
+  show(settings,event?.currentTarget||($('home').open?$('home-settings'):$('open-settings')));
 }
 for(const id of ['open-settings','start-preferences'])$(id).onclick=openSettings;
 document.addEventListener('keydown',e=>{
@@ -90,14 +92,14 @@ function localize(){
   put($('simulation-caption'),say('模拟','Simulation'));
   put($('caption-agency'),say('气象厅模式','Weather agency'));
   put($('caption-hold'),say('发现新气旋时暂停','Pause on detection'));
-  put($('agency-detail'),say('由你发布定级。首次定为热带风暴或以上时，自动使用该洋区的下一个名字。通报不改变风速和气压。','Issue grades manually. Storms rated 34 kt or higher take the next regional name. Advisories do not change wind or pressure.'));
+  put($('agency-detail'),say('手动定级，达到热带风暴级时自动按洋区命名。定级不改变模拟风速和气压。','Grade storms yourself. At 34 kt they get the next regional name. Grades don’t change simulated wind or pressure.'));
   put($('map-caption'),say('地图','Map'));
   put($('caption-info'),say('气旋信息与风圈','Storm labels and wind radii'));
   put($('caption-lightning'),say('云内闪电','In-cloud lightning'));
   put($('caption-particles'),say('风场粒子','Wind particles'));
-  put($('prefs-about'),say('关于 Circling','About Circling')+' · 1.0.22');
+  put($('prefs-about'),say('关于 Circling','About Circling')+' · 1.0.23');
   $('prefs-about').href='./credits.html?lang='+language;
-  $('pref-language').value=language;
+  setChoices($('pref-language'),[['en','English'],['zh','简体中文']],language);
   for(const key of ['split','agency','hold','particles','info','lightning'])$('pref-'+key).checked=prefs[key];
   if(game)$('pref-info').checked=!game.clouds.hideInfo;
   localizeSidebar();
@@ -106,8 +108,7 @@ for(const key of ['split','agency','hold','particles','info','lightning']){
   $('pref-'+key).onchange=e=>{
     const value=e.currentTarget.checked;
     savePrefs({[key]:value});
-    if(key==='split')layout();
-    if(key==='agency')layout();
+    if(key==='split'||key==='agency')layout(!$('home').open);
     if(!game)return;
     if(key==='hold')known=new Set(game.sim.systems.filter(canReview).map(s=>s.id));
     if(key==='agency')setAgency(game.sim,value);
@@ -172,11 +173,20 @@ divider.onkeydown=e=>{
   const value={Enter:292,Home:252,End:380}[e.key]??prefs.width+(e.key==='ArrowRight'?8:-8);
   savePrefs({width:resizeSide(value)});
 };
-function layout(){
+function layout(animate=false){
   const pinned=prefs.split&&wide.matches;
+  const strip=!pinned&&(prefs.split||prefs.agency);
+  const current=!sidebar.hidden?sidebar:!compact.hidden?compact:null;
+  const next=pinned?sidebar:strip?compact:null;
+  if(current){
+    if(animate&&current!==next){
+      retire(current,()=>layout());
+      return;
+    }
+    keep(current);
+  }
   root.toggleAttribute('data-sidebar',pinned);
   sidebar.hidden=!pinned;
-  const strip=!pinned&&(prefs.split||prefs.agency);
   root.toggleAttribute('data-watch',strip);
   compact.hidden=!strip;
   if(!pinned){
@@ -187,9 +197,12 @@ function layout(){
     header.append($('find'));
     $('side-layers').append($('products'));
   }
-  if(pinned)sidebar.querySelector('.side-contents').prepend(watch);
+  if(pinned)sidebar.querySelector('.side-contents').append(watch);
   else compact.append(watch);
   resizeSide(prefs.width);
+  // Crossing the split threshold reparents the trigger after window.resize.
+  // The dialog itself can stay 512px wide, so its observer won't fire.
+  if($('search').open)place($('search'));
   if(game){game.layerMenu.close();game.invalidate()}
   localizeSidebar();
 }
@@ -203,19 +216,19 @@ function localizeSidebar(){
   divider.ariaLabel=say('调整分栏宽度','Resize sidebar');
   put($('find').querySelector('span'),sidebar.hidden?say('搜索','Search'):say('搜索气旋或地点','Storm or place'));
 }
-wide.addEventListener('change',layout);
+wide.addEventListener('change',()=>layout());
 
 const rows=new Map();
 function newRow(id){
   const el=document.createElement('button');
   el.type='button';
   el.className='watch-row';
-  el.innerHTML='<span class="cyclone-icon">'+icon('M20 3C9 1 1 14 11 17a6 6 0 1 0 3-11C6 4 0 18 10 19Q16 21 21 15M13 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0')+'</span><span><strong></strong><small></small></span><span class="reading"><b></b> kt</span>';
+  el.innerHTML='<span class="cyclone-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#vortex-path"/></svg></span><span><strong></strong><small></small></span><span class="reading"><b></b> kt</span>';
   el.onclick=()=>{
     const raw=game.sim.systems.find(s=>s.id===id&&canReview(s));
     if(!raw)return;
     const point=game.clouds.displayed(raw);
-    game.inspectSystem(id);
+    game.inspectSystem(id,el);
     fly(point.lon,point.lat,30);
   };
   list.append(el);

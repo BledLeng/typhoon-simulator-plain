@@ -633,14 +633,22 @@ export class SatelliteView{
     this.jet=new Float32Array(8*MAX_NESTS);
     this.drift=new Float32Array(4*MAX_NESTS);
   }
-  upload(i,sky,data){
+  upload(i,sky,data,shared=false){
     const g=this.g,t=this.textures;
-    g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,t[i]);
-    g.activeTexture(g.TEXTURE2+i);g.bindTexture(g.TEXTURE_2D,t[i+2]);
-    if(this.images[i]===sky)return;
+    // A still exposure (including the globe) has two sampler slots but
+    // only one sky/field pair. Keep separate storage for subsequent frames.
+    const source=shared?0:i;
+    g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,t[source]);
+    g.activeTexture(g.TEXTURE2+i);g.bindTexture(g.TEXTURE_2D,t[source+2]);
+    if(this.images[i]===sky&&(!i||this.shared===shared))return;
+    if(i)this.shared=shared;
     this.images[i]=sky;
     g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
     this.inner.upload(g,i,data.meshes);
+    if(shared){
+      for(const a of [this.core,this.grid,this.state,this.jet])a.copyWithin(4*MAX_NESTS,0,4*MAX_NESTS);
+      return;
+    }
     g.activeTexture(g.TEXTURE2+i);
     g.texImage2D(g.TEXTURE_2D,0,g.RGBA,data.width,data.rows??data.height+160,0,g.RGBA,g.UNSIGNED_BYTE,data.pixels);
     g.activeTexture(g.TEXTURE0+i);
@@ -679,7 +687,8 @@ export class SatelliteView{
       for(const array of [this.core,this.grid,this.state,this.jet])array.copyWithin(0,4*MAX_NESTS);
       this.images[1]=null;
     }
-    this.upload(0,previous,prior);this.upload(1,current,channels);
+    this.upload(0,previous,prior);
+    this.upload(1,current,channels,previous===current&&prior===channels);
     const density=Math.min(dpr,Math.sqrt(2304000/(width*height)));
     const w=Math.ceil(width*density),h=Math.ceil(height*density);
     if(!target&&(w!==c.width||h!==c.height)){c.width=w;c.height=h}

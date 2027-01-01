@@ -81,8 +81,8 @@ test('Isolated flash: one peak, no pulse outside convection or outside the envel
   assert.equal(flashEnergy(.074),1);
   assert.ok(flashEnergy(.4)<.09);
 });
-test('The second bundled instrument is added once, not on every restart',()=>{
-  const get=id=>parseMod(readFileSync(new URL('../dist/official-'+id+'.tmod',import.meta.url),'utf8'));
+test('Optional instruments never appear on install or restart',async()=>{
+  const get=id=>parseMod(readFileSync(new URL('../plugins/official-'+id+'.tmod',import.meta.url),'utf8'));
   const a=get('satellite'),b=get('warm-core');
   const old=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   let data='[]';
@@ -90,16 +90,17 @@ test('The second bundled instrument is added once, not on every restart',()=>{
     getItem:()=>data,setItem:(_,v)=>{data=v}
   }});
   try{
-    let library=new Mods(a,b);
-    assert.deepEqual([...library.items.keys()],[b.id]);
+    let library=await new Mods().load();
+    assert.deepEqual([...library.items.keys()],[]);
+    await library.add(b);
     library.remove(b.id);
-    library=new Mods(a,b);
+    library=await new Mods().load();
     assert.equal(library.items.size,0);
-    library.add(b);
-    assert.equal(new Mods(a,b).items.size,1);
+    await library.add(b);
+    assert.equal((await new Mods().load()).items.size,1);
     for(const extra of [{products:['cloud']},{fps:6},{products:['amsu','amsu']},{script:'unsafe'}])
       assert.throws(()=>parseMod(JSON.stringify({...b,...extra})));
-    assert.throws(()=>library.add({...b,name:'placeholder'}));
+    await assert.rejects(()=>library.add({...b,name:'placeholder'}));
   }finally{
     if(old)Object.defineProperty(globalThis,'localStorage',old);
     else delete globalThis.localStorage;

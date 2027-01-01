@@ -99,75 +99,7 @@
   #home:has(#play-game:active):not(.departing) :is(#home-projection,.home-poster) {filter:brightness(.86)}
 }
 
-/* A contextual menu grows around its trigger. A sheet moves as one plane;
-   individual items don't fire their own entrances on every data change. */
-#studio-actions {transform-origin:calc(100% - 24px) 0}
-#studio:is(.saves,.plugins) {transform-origin:16% 100%}
-#studio.coffee {transform-origin:94% 0}
-#studio.plates {transform-origin:76% 0}
-#search {transform-origin:12% 0}
-#environment-panel {transform-origin:50% 0}
-#environment-editor {transform-origin:100% 66%}
-#schedule {transform-origin:0 50%}
-@media(max-width:760px) {
-  #schedule {transform-origin:50% 0}
-  #environment-editor {transform-origin:50% 100%}
-}
-@media(prefers-reduced-motion:no-preference) {
-  @keyframes menu-open {from {scale:.85;opacity:0}}
-  @keyframes panel-open {from {scale:var(--near,.95);opacity:0}}
-  @keyframes appear {from {opacity:0}}
-  #layer-menu:not([hidden]),#spawn-menu:not([hidden]),.share-menu:popover-open {
-    animation:menu-open .21s var(--open)
-  }
-  #schedule:not([hidden]) {
-    animation:panel-open .22s var(--open)
-  }
-  #search-scopes:not([hidden]),#manual-values:not([hidden]),.setting [id^=adjust-]:not([hidden]),
-  #studio :is(.mod-tools,#save-run):not([hidden]),.option-command:not([hidden]),#storm-details:not([hidden]) {
-    animation:appear .17s var(--settle)
-  }
-  .heading-disclosure svg,.option-title svg,#search-source svg,#layer-toggle svg:last-child,#expand-storm svg {
-    transition:transform .21s var(--settle)
-  }
-  #layer-toggle[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
-  @media not (pointer:coarse) {
-    #studio[open],#environment-editor:not([hidden]),#environment-panel:not([hidden]),#search[open] {
-      animation:panel-open .25s var(--open)
-    }
-    #studio.plates {--near:.976}
-    #studio[open]::backdrop,#search[open]::backdrop,#ranking-panel[open] {animation:appear .19s var(--settle)}
-  }
-}
 @media (pointer:coarse) and (prefers-reduced-motion:no-preference) {
   .segmented:not(.relayout) > .segment-fill {transition:transform .19s var(--snap),width .19s var(--snap)}
   .segmented:active:not(.relayout) > .segment-fill {transition-duration:.1s}
-  #studio,#environment-editor,#environment-panel,#search,#ranking-panel {
-    --rest:0 22px;
-    transition:opacity .14s var(--leave),translate .19s var(--leave),
-      display .19s allow-discrete,overlay .19s allow-discrete;
-  }
-  #ranking-panel {--rest:0 0}
-  #environment-panel,#search {--rest:0 -18px}
-  @media (max-width:760px) {
-    #studio,#environment-editor {--rest:0 100%}
-  }
-  #studio:not([open]),#environment-editor[hidden],#environment-panel[hidden],
-  #search:not([open]),#ranking-panel:not([open]) {
-    pointer-events:none;opacity:0;translate:var(--rest)
-  }
-  #studio[open],#environment-editor:not([hidden]),#environment-panel:not([hidden]),
-  #search[open],#ranking-panel[open] {
-    opacity:1;translate:0 0;transition-duration:.17s,.28s,0s,0s;
-    transition-timing-function:var(--open);
-    @starting-style {opacity:0;translate:var(--rest)}
-  }
-  #studio.pulling,#environment-editor.pulling {transition:none}
-  #studio::backdrop,#search::backdrop,#ranking-panel::backdrop {
-    transition:opacity .17s var(--settle),display .19s allow-discrete,overlay .19s allow-discrete;
-  }
-  :is(#studio,#search,#ranking-panel):not([open])::backdrop {opacity:0;pointer-events:none}
-  @starting-style {
-    :is(#studio,#search,#ranking-panel)[open]::backdrop {opacity:0}
-  }
 }
